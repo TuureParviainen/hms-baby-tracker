@@ -16,12 +16,15 @@ _SIDE_WORDS = {"l": "L", "left": "L", "v": "L", "vasen": "L",
                "r": "R", "right": "R", "o": "R", "oikea": "R"}
 _SIDE = r"(?P<side>left|right|vasen|oikea|l|r|v|o)(?![a-zäö])"
 # (?!\d) stops "60ml" backtracking to "6"; an amount in ml is never minutes.
-_MIN = r"(?P<min>\d{1,3})(?!\d)(?!\s*ml)\s*(?:minutes?|minuuttia|mins?|m)?(?![a-zäö])"
+# Unit = any word starting with "m" (min, mins, minutes, minuuttia, typo "mibs").
+_MIN = r"(?P<min>\d{1,3})(?!\d)(?!\s*ml)\s*(?:m[a-zäö]*)?(?![a-zäö])"
 _SEP = r"[\s,.:;/-]*"
 
 SIDE_FIRST = re.compile(rf"^\s*{_SIDE}{_SEP}(?:{_MIN})?", re.I)
 MIN_FIRST = re.compile(rf"^\s*{_MIN}{_SEP}{_SIDE}", re.I)
-MIN_ONLY = re.compile(r"^\s*(?P<min>\d{1,3})(?!\d)\s*(?:minutes?|minuuttia|mins?|m)(?![a-zäö])", re.I)
+MIN_ONLY = re.compile(r"^\s*(?P<min>\d{1,3})(?!\d)(?!\s*ml)\s*m[a-zäö]*", re.I)
+# "28min+ 15min", "15mins + 8 mins + 10mins": several sessions summed with "+".
+_PLUS_MIN = re.compile(r"\+\s*(\d{1,3})(?!\d)(?!\s*ml)\s*m[a-zäö]*", re.I)
 _ANY_SIDE = re.compile(r"(?<![a-zäö])(left|right|vasen|oikea|l|r|v|o)(?![a-zäö])", re.I)
 
 MAX_PLAUSIBLE_MIN = 90
@@ -45,6 +48,8 @@ def parse_note(note: str | None) -> dict | None:
         if not m:
             return None
         side, minutes = None, int(m.group("min"))
+    if minutes is not None and "+" in text:
+        minutes += sum(int(x) for x in _PLUS_MIN.findall(text[m.end("min"):]))
     flag = None
     sides = {_SIDE_WORDS[s.lower()] for s in _ANY_SIDE.findall(text)}
     if len(sides) > 1:

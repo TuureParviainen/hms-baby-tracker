@@ -30,6 +30,16 @@ UTC = dt.timezone.utc
     ("V 12 min", "L", 12, None),
     ("o, 8min", "R", 8, None),
     ("20 min", None, 20, None),
+    # real notes from production
+    ("L, 28min+ 15min", "L", 43, None),
+    ("R, 15mins + 8 mins + 10mins", "R", 33, None),
+    ("L, 45mins+20mins", "L", 65, None),
+    ("R, 20mibs", "R", 20, None),
+    ("15 min, left breast", "L", 15, None),
+    ("Right , 6 mins,start time", "R", 6, None),
+    ("L, 20MINS", "L", 20, None),
+    ("30min, R", "R", 30, None),
+    ("R, start time", "R", None, None),
 ])
 def test_parse_note_matches(note, side, minutes, flag):
     p = feedparse.parse_note(note)
