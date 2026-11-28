@@ -118,6 +118,9 @@ def compute(rows: list[dict], timezone: str = "America/New_York",
             # The series this dose was logged from, if any (SDD-008), so the
             # journal can tell a reminder-logged row from a hand-logged one.
             "reminder_id": r.get("reminder_id"),
+            # Breast/pump side (L/R) and minutes from the feed sheet.
+            "side": r.get("side"),
+            "duration_min": r.get("duration_min"),
         }
         for r in rows[:50]
     ]

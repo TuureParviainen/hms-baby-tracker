@@ -125,7 +125,9 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
         if side:
             event_subtype = _PUMP_SUBTYPE[side]
 
-    when = _parse(logged_at) if logged_at else dt.datetime.now(dt.timezone.utc)
+    # Always store UTC: logged_at is TEXT and ORDER BY compares it as a string,
+    # so a row with a +02:00 offset would sort out of place among UTC rows.
+    when = _parse(logged_at).astimezone(dt.timezone.utc) if logged_at else dt.datetime.now(dt.timezone.utc)
     logged_at = when.isoformat()
     title, message = format_event(event_type, event_subtype, note, when, cfg.timezone,
                                   value, value_unit,

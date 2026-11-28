@@ -447,7 +447,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         kwargs = {}
         # logged_at is NOT NULL — only apply when a real timestamp is sent.
         if "logged_at" in fields and ev.logged_at:
-            kwargs["logged_at"] = ev.logged_at
+            try:  # stored as UTC text so string ordering stays chronological
+                kwargs["logged_at"] = ingest._parse(ev.logged_at).astimezone(dt.timezone.utc).isoformat()
+            except ValueError:
+                return JSONResponse({"ok": False, "error": "bad logged_at"}, status_code=400)
         if "note" in fields:
             kwargs["note"] = ev.note
         if "event_subtype" in fields:

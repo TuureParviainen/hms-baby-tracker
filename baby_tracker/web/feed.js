@@ -1,0 +1,418 @@
+/* Feed / pump sheet: side (L/R), start time, duration stepper, optional pump ml.
+ *
+ * Opened from the Breast and Pump L/R tiles (instead of the old instant log)
+ * and from a journal row ("Side & length"). Time rule: the START is what you
+ * set (big clock, -1h/-10m/-1m/+1m/+10m/+1h); the duration is set on its own
+ * stepper, and "Ended now" makes duration = now - start. A new sheet opens
+ * with start = now - your usual duration, so saving right after a feed is one
+ * tap.
+ *
+ * "Start now" saves an open breast feed (side, no duration). The Breast tile
+ * then shows a running "L 07:32" chip; tapping it opens the sheet in stop mode.
+ *
+ * Loaded before app.js; it only touches window.BT (helpers app.js exposes)
+ * at call time, never at load.
+ */
+(function () {
+  "use strict";
+
+  var DUR_STEPS = [-1, -5, -10, 1, 5, 10];   // two rows, aligned by magnitude
+  var SHIFT_STEPS = [-60, -10, -1, 1, 10, 60];  // start-time nudges (minutes)
+  var ML_STEPS = [-10, -30, 10, 30];
+  var MAX_MIN = 90, WARN_MIN = 60;
+  var SIDE_MEMORY_H = 6;    // older than this: don't guess the side
+  var TOAST_MS = 6000;
+
+  var st = null;            // the open sheet's state
+  var last = null;          // /api/feed/last
+  var chipTimer = null;
+  var toastTimer = null;
+  var discardArmed = false;
+
+  function $(id) { return document.getElementById(id); }
+  function BT() { return window.BT; }
+  function clampDur(v) { return Math.max(0, Math.min(MAX_MIN * 4, Math.round(v))); }
+  function store(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
+  function recall(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+
+  function fmtClock(ms) {
+    try {
+      return new Intl.DateTimeFormat((window.I18N && I18N.locale) || "en", {
+        hour: "2-digit", minute: "2-digit", hour12: BT().timeFmt() === "12h",
+        timeZone: BT().tz() || undefined,
+      }).format(new Date(ms));
+    } catch (e) { return new Date(ms).toTimeString().slice(0, 5); }
+  }
+  function mmss(ms) {
+    var s = Math.max(0, Math.floor(ms / 1000));
+    var m = Math.floor(s / 60);
+    return (m < 10 ? "0" : "") + m + ":" + ((s % 60) < 10 ? "0" : "") + (s % 60);
+  }
+  function sideWord(s) { return s === "L" ? t("feed.sideL") : t("feed.sideR"); }
+  function roundMin(ms) { return Math.round(ms / 60000) * 60000; }
+
+  // --- stepper widget -------------------------------------------------------
+  function buildStepper(el, steps, unit, onStep, onType) {
+    el.textContent = "";
+    var minus = document.createElement("div"); minus.className = "fs-row";
+    var plus = document.createElement("div"); plus.className = "fs-row";
+    var mid = document.createElement("label"); mid.className = "fs-val";
+    var inp = document.createElement("input");
+    inp.type = "number"; inp.inputMode = "numeric"; inp.min = "0";
+    inp.setAttribute("aria-label", unit);
+    var u = document.createElement("span"); u.className = "fs-unit"; u.textContent = unit;
+    mid.appendChild(inp); mid.appendChild(u);
+    inp.addEventListener("input", function () { onType(inp.value === "" ? null : +inp.value); });
+    steps.forEach(function (d) {
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "fs-step";
+      b.textContent = (d > 0 ? "+" : "−") + Math.abs(d);
+      b.setAttribute("aria-label", (d > 0 ? "+" : "-") + Math.abs(d) + " " + unit);
+      b.addEventListener("click", function () { onStep(d); });
+      (d < 0 ? minus : plus).appendChild(b);
+    });
+    el.appendChild(minus); el.appendChild(mid); el.appendChild(plus);
+    return inp;
+  }
+
+  // --- state -> view ----------------------------------------------------------
+  function render() {
+    if (!st) return;
+    var sides = document.querySelectorAll("#fs-sheet .fs-side");
+    for (var i = 0; i < sides.length; i++) {
+      var on = sides[i].getAttribute("data-side") === st.side;
+      sides[i].setAttribute("aria-pressed", on ? "true" : "false");
+      sides[i].classList.toggle("on", on);
+    }
+    if (document.activeElement !== st.durInp) st.durInp.value = st.dur;
+    $("fs-warn").hidden = !(st.dur > WARN_MIN);
+    if (st.mlInp && document.activeElement !== st.mlInp) st.mlInp.value = st.ml === null ? "" : st.ml;
+    $("fs-clock").textContent = fmtClock(st.startMs);
+    if (document.activeElement !== $("fs-start")) $("fs-start").value = BT().toLocalInput(new Date(st.startMs));
+    var endMs = st.startMs + st.dur * 60000;
+    $("fs-ends").textContent = t("feed.endsAt", { time: fmtClock(endMs) }) +
+      (endMs > Date.now() + 60000 ? " · " + t("feed.inFuture") : "");
+    $("fs-ends").classList.toggle("warn", endMs > Date.now() + 60000);
+    var ok = !!st.side;
+    $("fs-save").disabled = !ok;
+    $("fs-startnow").disabled = !ok;
+    $("fs-save").textContent = ok ? saveLabel() : t("feed.pickSide");
+  }
+  function saveLabel() {
+    if (st.mode === "stop") return t("feed.stopSave", { min: st.dur });
+    return t("feed.saveMin", { min: st.dur });
+  }
+
+  function setDirty() { st.dirty = true; resetDiscard(); }
+
+  // --- open / close -----------------------------------------------------------
+  function open(cfg) {
+    st = cfg;
+    st.dirty = false;
+    resetDiscard();
+    var isPump = st.kind === "pump";
+    $("fs-title").textContent = st.mode === "stop" ? t("feed.titleStop")
+      : st.mode === "edit" ? t("feed.titleEdit")
+      : isPump ? t("feed.titlePump") : t("feed.titleBreast");
+    st.durInp = buildStepper($("fs-dur"), DUR_STEPS, t("unit.min"),
+      function (d) { st.dur = clampDur(st.dur + d); setDirty(); render(); },
+      function (v) { st.dur = clampDur(v || 0); setDirty(); render(); });
+    $("fs-ml-block").hidden = !isPump;
+    st.mlInp = isPump ? buildStepper($("fs-ml"), ML_STEPS, "ml",
+      function (d) { st.ml = Math.max(0, (st.ml || 0) + d); setDirty(); render(); },
+      function (v) { st.ml = v === null ? null : Math.max(0, Math.round(v)); setDirty(); render(); }) : null;
+    buildShift();
+    $("fs-hint").textContent = st.hint || "";
+    $("fs-hint").hidden = !st.hint;
+    $("fs-note").value = st.note || "";
+    $("fs-startnow").hidden = !(st.kind === "breast" && st.mode === "new");
+    $("toast").hidden = true;   // never cover the sheet's Save button
+    $("fs-backdrop").hidden = false;
+    document.body.classList.add("fs-open");
+    render();
+    var first = st.side ? $("fs-save") : document.querySelector("#fs-sheet .fs-side");
+    if (first) first.focus();
+  }
+  function close() {
+    st = null;
+    $("fs-backdrop").hidden = true;
+    document.body.classList.remove("fs-open");
+  }
+  function resetDiscard() {
+    discardArmed = false;
+    $("fs-cancel").textContent = t("journal.cancel");
+    $("fs-cancel").classList.remove("warn");
+  }
+  // Cancel / backdrop / Esc: with unsaved changes, the first press only asks.
+  function tryClose() {
+    if (!st) return;
+    if (st.dirty && !discardArmed) {
+      discardArmed = true;
+      $("fs-cancel").textContent = t("feed.discard");
+      $("fs-cancel").classList.add("warn");
+      $("fs-cancel").focus();
+      return;
+    }
+    close();
+  }
+
+  function buildShift() {
+    var box = $("fs-shift");
+    box.textContent = "";
+    SHIFT_STEPS.forEach(function (d) {
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "fs-step fs-step-sm";
+      var a = Math.abs(d);
+      b.textContent = (d > 0 ? "+" : "−") + (a >= 60 ? a / 60 + t("unit.h") : a + t("unit.m"));
+      b.setAttribute("aria-label", t("feed.startAria") + " " + (d > 0 ? "+" : "-") + a + " " + t("unit.min"));
+      b.addEventListener("click", function () {
+        st.startMs = Math.min(Date.now(), st.startMs + d * 60000); setDirty(); render();
+      });
+      box.appendChild(b);
+    });
+  }
+
+  // --- entry points -----------------------------------------------------------
+  function lastHint(kind) {
+    var r = last && (kind === "pump" ? last.pump : last.breast);
+    if (!r || !r.side) return null;
+    var min = Math.round((Date.now() - new Date(r.logged_at).getTime()) / 60000);
+    return { side: r.side, min: min,
+             text: t("feed.lastHint", { side: sideWord(r.side), ago: BT().fmtAgo(min) }) };
+  }
+
+  function openNew(payload, tileEl) {
+    if (tileEl) {
+      tileEl.classList.add("pressed");
+      setTimeout(function () { tileEl.classList.remove("pressed"); }, 150);
+    }
+    var kind = payload.event_type === "pump" ? "pump" : "breast";
+    var running = kind === "breast" && last && last.running && last.running[0];
+    if (running) { openStop(running); return; }
+    var h = lastHint(kind);
+    var side = null;
+    if (kind === "pump") side = payload.event_subtype === "right" ? "R" : "L";
+    else if (h && h.min <= SIDE_MEMORY_H * 60) side = h.side === "L" ? "R" : "L";
+    var durKey = "bt_dur_" + kind;
+    var dur = +(recall(durKey) || 15);
+    var ml = null;
+    if (kind === "pump") {
+      var lm = recall("bt_ml_pump");
+      ml = lm !== null && lm !== "" ? +lm : (last && last.pump && last.pump.ml) || null;
+    }
+    open({ mode: "new", kind: kind, side: side, dur: dur, ml: ml,
+           startMs: roundMin(Date.now() - dur * 60000), hint: h ? h.text : null, note: "" });
+  }
+
+  function openStop(r) {
+    var started = new Date(r.logged_at).getTime();
+    open({ mode: "stop", kind: "breast", id: r.id, side: r.side,
+           before: { logged_at: r.logged_at, side: r.side, duration_min: null },
+           dur: clampDur((Date.now() - started) / 60000), ml: null,
+           startMs: started,
+           hint: t("feed.runningSince", { side: sideWord(r.side), time: fmtClock(started) }),
+           note: "" });
+  }
+
+  function openEdit(e) {
+    var started = new Date(e.logged_at).getTime();
+    var dur = e.duration_min !== null && e.duration_min !== undefined ? clampDur(e.duration_min)
+      : (+(recall("bt_dur_" + (e.event_type === "pump" ? "pump" : "breast")) || 15));
+    var side = e.side || (e.event_subtype === "left" ? "L" : e.event_subtype === "right" ? "R" : null);
+    open({ mode: "edit", kind: e.event_type === "pump" ? "pump" : "breast", id: e.id,
+           side: side, dur: dur,
+           ml: e.value_unit === "ml" && e.value !== null ? e.value : null,
+           startMs: started, hint: null, note: e.note || "",
+           before: { logged_at: e.logged_at, side: e.side || null,
+                     duration_min: e.duration_min === undefined ? null : e.duration_min,
+                     note: e.note || null, value: e.value === undefined ? null : e.value,
+                     value_unit: e.value_unit || null } });
+  }
+
+  // --- save -------------------------------------------------------------------
+  function summaryText(kind, side, dur, ml) {
+    var bits = [kind === "pump" ? t("journal.pump") : t("journal.breastFeed"), sideWord(side)];
+    if (dur !== null) bits.push(dur + " " + t("unit.min"));
+    if (ml) bits.push(ml + " ml");
+    return bits.join(" · ");
+  }
+
+  function save() {
+    if (!st || !st.side) return;
+    var s = st;
+    var startIso = new Date(s.startMs).toISOString();
+    var note = $("fs-note").value.trim();
+    store("bt_dur_" + s.kind, s.dur);
+    if (s.kind === "pump" && s.ml !== null) store("bt_ml_pump", s.ml);
+    var body = { side: s.side, duration_min: s.dur, logged_at: startIso };
+    // Stop mode doesn't know the running row's note: only send one if typed.
+    if (s.mode !== "stop" || note) body.note = note || null;
+    if (s.kind === "pump") { body.value = s.ml; body.value_unit = s.ml !== null ? "ml" : null; }
+    var req, undo;
+    if (s.mode === "new") {
+      body.event_type = s.kind === "pump" ? "pump" : "feed";
+      body.event_subtype = s.kind === "pump" ? (s.side === "L" ? "left" : "right") : "breast";
+      body.live = true;
+      req = BT().apiPost("api/event", body);
+      undo = function (row) { return BT().apiDelete("api/event/" + row.id); };
+    } else {
+      req = BT().apiPatch("api/event/" + s.id, body);
+      var before = s.before;
+      undo = function () { return BT().apiPatch("api/event/" + s.id, before); };
+    }
+    close();
+    req.then(function (res) {
+      toast(t("feed.logged", { what: summaryText(s.kind, s.side, s.dur, s.kind === "pump" ? s.ml : null) }),
+            function () { return undo(res.event); });
+      return BT().refresh();
+    }).catch(function (err) { BT().setStatus(t("err.failedLog", { msg: err.message }), true); });
+  }
+
+  function startNow() {
+    if (!st || !st.side || st.kind !== "breast") return;
+    var side = st.side, note = $("fs-note").value.trim();
+    close();
+    BT().apiPost("api/event", { event_type: "feed", event_subtype: "breast", side: side,
+                                note: note || null })
+      .then(function (res) {
+        toast(t("feed.startedToast", { side: sideWord(side) }),
+              function () { return BT().apiDelete("api/event/" + res.event.id); });
+        return BT().refresh();
+      })
+      .catch(function (err) { BT().setStatus(t("err.failedLog", { msg: err.message }), true); });
+  }
+
+  // --- toast with undo --------------------------------------------------------
+  function toast(msg, undoFn) {
+    var el = $("toast");
+    $("toast-msg").textContent = msg;
+    var btn = $("toast-undo");
+    btn.hidden = !undoFn;
+    btn.onclick = function () {
+      el.hidden = true;
+      clearTimeout(toastTimer);
+      undoFn().then(function () { BT().setStatus(t("feed.undone")); return BT().refresh(); })
+        .catch(function (err) { BT().setStatus(t("err.failed", { msg: err.message }), true); });
+    };
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, TOAST_MS);
+  }
+
+  // --- running chip on the Breast tile ----------------------------------------
+  function paintChip() {
+    var tile = document.querySelector('[data-sheet="breast"]');
+    if (!tile) return;
+    var chip = tile.querySelector(".tile-chip");
+    var r = last && last.running && last.running[0];
+    if (!r) { if (chip) chip.remove(); tile.classList.remove("running"); return; }
+    if (!chip) {
+      chip = document.createElement("span");
+      chip.className = "tile-chip";
+      tile.appendChild(chip);
+    }
+    tile.classList.add("running");
+    chip.textContent = r.side + " " + mmss(Date.now() - new Date(r.logged_at).getTime());
+  }
+  function onRefresh() {
+    BT().apiGet("api/feed/last").then(function (d) {
+      last = d;
+      paintChip();
+      syncManual();
+      clearInterval(chipTimer);
+      if (d.running && d.running.length) chipTimer = setInterval(paintChip, 1000);
+    }).catch(function () {});
+  }
+
+  // --- manual (backfill) card: side + minutes inline --------------------------
+  var manualSide = null;
+  function syncManual() {
+    var p = BT() && BT().manualType();
+    var kind = p && ((p.event_type === "feed" && p.event_subtype === "breast") ? "breast"
+      : p.event_type === "pump" ? "pump" : null);
+    var row = $("manual-feed");
+    if (!row) return;
+    row.hidden = !kind;
+    $("manual-ml").hidden = kind !== "pump";
+    if (kind === "pump") manualSide = p.event_subtype === "right" ? "R" : "L";
+    var b = row.querySelectorAll(".seg-btn");
+    for (var i = 0; i < b.length; i++) {
+      var on = b[i].getAttribute("data-side") === manualSide;
+      b[i].setAttribute("aria-pressed", on ? "true" : "false");
+      b[i].classList.toggle("on", on);
+    }
+  }
+  function manualExtras(payload) {
+    var row = $("manual-feed");
+    if (!row || row.hidden) return {};
+    var out = {};
+    if (manualSide) out.side = manualSide;
+    var m = $("manual-min").value;
+    if (m !== "") out.duration_min = Math.max(0, +m);
+    if (payload.event_type === "pump" && $("manual-ml").value !== "") {
+      out.value = Math.max(0, +$("manual-ml").value); out.value_unit = "ml";
+    }
+    $("manual-min").value = ""; $("manual-ml").value = "";
+    if (payload.event_type !== "pump") manualSide = null;
+    setTimeout(syncManual, 0);
+    return out;
+  }
+
+  // --- wiring -------------------------------------------------------------------
+  function wire() {
+    var sides = document.querySelectorAll("#fs-sheet .fs-side");
+    for (var i = 0; i < sides.length; i++) {
+      (function (b) {
+        b.addEventListener("click", function () {
+          st.side = b.getAttribute("data-side"); setDirty(); render();
+        });
+      })(sides[i]);
+    }
+    $("fs-save").addEventListener("click", save);
+    $("fs-startnow").addEventListener("click", startNow);
+    $("fs-cancel").addEventListener("click", tryClose);
+    $("fs-backdrop").addEventListener("click", function (e) {
+      if (e.target === $("fs-backdrop")) tryClose();
+    });
+    $("fs-start").addEventListener("change", function () {
+      var iso = BT().localInputToIso($("fs-start").value);
+      if (!iso || !st) return;
+      st.startMs = Math.min(Date.now(), new Date(iso).getTime());
+      setDirty(); render();
+    });
+    $("fs-endnow").addEventListener("click", function () {
+      if (!st) return;
+      st.dur = clampDur((Date.now() - st.startMs) / 60000); setDirty(); render();
+    });
+    $("fs-note").addEventListener("input", setDirty);
+    document.addEventListener("keydown", function (e) {
+      if (!st) return;
+      if (e.key === "Escape") { e.preventDefault(); tryClose(); return; }
+      if (e.key !== "Tab") return;
+      // Keep focus inside the sheet.
+      var f = $("fs-sheet").querySelectorAll("button:not([hidden]):not(:disabled), input");
+      var list = Array.prototype.filter.call(f, function (x) { return x.offsetParent !== null; });
+      if (!list.length) return;
+      var first = list[0], lastEl = list[list.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); lastEl.focus(); }
+      else if (!e.shiftKey && document.activeElement === lastEl) { e.preventDefault(); first.focus(); }
+    });
+    var mt = $("manual-type");
+    if (mt) mt.addEventListener("change", function () { manualSide = null; syncManual(); });
+    var segs = document.querySelectorAll("#manual-feed .seg-btn");
+    for (var j = 0; j < segs.length; j++) {
+      (function (b) {
+        b.addEventListener("click", function () { manualSide = b.getAttribute("data-side"); syncManual(); });
+      })(segs[j]);
+    }
+    setTimeout(syncManual, 0);
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);
+  else wire();
+
+  window.BTFeed = {
+    openNew: openNew, openEdit: openEdit, onRefresh: onRefresh,
+    manualExtras: manualExtras, syncManual: syncManual,
+  };
+})();

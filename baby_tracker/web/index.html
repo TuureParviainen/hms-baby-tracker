@@ -83,6 +83,7 @@
       <button class="tab" data-tab="health" role="tab"><span aria-hidden="true">🌡️</span> <span data-i18n="tab.health">Health</span></button>
       <button class="tab" data-tab="growth" role="tab"><span aria-hidden="true">📈</span> <span data-i18n="tab.growth">Growth</span></button>
       <button class="tab" data-tab="supplies" role="tab"><span aria-hidden="true">🧴</span> <span data-i18n="tab.supplies">Supplies</span></button>
+      <button class="tab" data-tab="stats" role="tab"><span aria-hidden="true">📊</span> <span data-i18n="tab.stats">Stats</span></button>
     </nav>
 
     <div class="panels">
@@ -117,6 +118,14 @@
           <div class="manual-row">
             <select id="manual-type" data-i18n-aria="manual.typeAria" aria-label="Event type"></select>
             <input type="datetime-local" id="manual-time" data-i18n-aria="manual.whenAria" aria-label="When it happened" />
+          </div>
+          <div class="manual-row manual-feed" id="manual-feed" hidden>
+            <div class="seg" role="group" data-i18n-aria="feed.sideAria" aria-label="Side">
+              <button type="button" class="seg-btn" data-side="L" aria-pressed="false" data-i18n="feed.sideL">Left</button>
+              <button type="button" class="seg-btn" data-side="R" aria-pressed="false" data-i18n="feed.sideR">Right</button>
+            </div>
+            <input type="number" id="manual-min" min="0" max="600" inputmode="numeric" data-i18n-placeholder="feed.minPlaceholder" placeholder="min" />
+            <input type="number" id="manual-ml" min="0" inputmode="numeric" placeholder="ml" hidden />
           </div>
           <div class="manual-row">
             <input type="text" id="manual-note" data-i18n-placeholder="manual.notePlaceholder" placeholder="Note (optional)" autocomplete="off" />
@@ -228,7 +237,85 @@
           </div>
         </section>
       </section>
+
+      <!-- ============ Stats (feeding / sleep patterns) ============ -->
+      <section class="panel" data-panel="stats" hidden>
+        <section class="card stats">
+          <div class="seg st-views" role="group" data-i18n-aria="stats.viewAria" aria-label="Range">
+            <button type="button" class="seg-btn" data-view="day" data-i18n="stats.day">Day</button>
+            <button type="button" class="seg-btn" data-view="week" data-i18n="stats.week">Week</button>
+            <button type="button" class="seg-btn" data-view="month" data-i18n="stats.month">Month</button>
+          </div>
+          <div class="st-nav">
+            <button type="button" class="st-arrow" id="st-prev" data-i18n-aria="stats.prev" aria-label="Earlier">‹</button>
+            <div class="st-range" id="st-range"></div>
+            <button type="button" class="st-arrow" id="st-next" data-i18n-aria="stats.next" aria-label="Later">›</button>
+          </div>
+          <div class="st-kpis" id="st-kpis"></div>
+          <div class="st-filters" id="st-filters" role="group" data-i18n-aria="stats.filterAria" aria-label="Show"></div>
+          <h2 class="group-title" data-i18n="stats.pattern">Pattern</h2>
+          <div class="st-chart" id="st-pattern"></div>
+          <div class="st-readout" id="st-readout" aria-live="polite"></div>
+          <div class="st-legend" id="st-legend"></div>
+          <div id="st-bars-wrap">
+            <h2 class="group-title" data-i18n="stats.perDay">Per day</h2>
+            <div class="st-chart" id="st-bars"></div>
+          </div>
+          <p class="st-sr" id="st-summary"></p>
+          <div class="st-foot">
+            <label class="st-start"><span data-i18n="stats.dayStarts">Day starts at</span>
+              <select id="st-start-hour">
+                <option value="0">00:00</option>
+                <option value="6">06:00</option>
+                <option value="18">18:00</option>
+              </select>
+            </label>
+            <button type="button" class="btn-reset" id="st-backfill" data-i18n="stats.backfillBtn">Read old notes…</button>
+          </div>
+          <div class="st-backfill" id="st-backfill-box" hidden></div>
+        </section>
+      </section>
     </div>
+
+    <!-- Feed / pump sheet -->
+    <div class="fs-backdrop" id="fs-backdrop" hidden>
+      <div class="fs-sheet" id="fs-sheet" role="dialog" aria-modal="true" aria-labelledby="fs-title">
+        <header class="fs-head">
+          <h2 class="fs-title" id="fs-title"></h2>
+          <button type="button" class="fs-cancel" id="fs-cancel" data-i18n="journal.cancel">Cancel</button>
+        </header>
+        <div class="fs-hint" id="fs-hint"></div>
+        <div class="fs-sides" role="group" data-i18n-aria="feed.sideAria" aria-label="Side">
+          <button type="button" class="fs-side" data-side="L" aria-pressed="false"><b>L</b><span data-i18n="feed.sideL">Left</span></button>
+          <button type="button" class="fs-side" data-side="R" aria-pressed="false"><b>R</b><span data-i18n="feed.sideR">Right</span></button>
+        </div>
+        <div class="fs-block">
+          <div class="fs-label" data-i18n="feed.started">Started</div>
+          <div class="fs-time-row">
+            <span class="fs-clock" id="fs-clock"></span>
+            <input type="datetime-local" id="fs-start" data-i18n-aria="feed.startAria" aria-label="Start time" />
+          </div>
+          <div class="fs-shift" id="fs-shift"></div>
+        </div>
+        <div class="fs-block" id="fs-dur-block">
+          <div class="fs-label"><span data-i18n="feed.duration">Duration</span>
+            <span class="fs-warn" id="fs-warn" hidden data-i18n="feed.longWarn">Long feed, check it</span>
+            <button type="button" class="fs-chip" id="fs-endnow" data-i18n="feed.endedNow">Ended now</button></div>
+          <div class="fs-stepper" id="fs-dur"></div>
+          <div class="fs-ends" id="fs-ends"></div>
+        </div>
+        <div class="fs-block" id="fs-ml-block" hidden>
+          <div class="fs-label"><span data-i18n="feed.amount">Amount</span> <span class="fs-opt" data-i18n="feed.optional">optional</span></div>
+          <div class="fs-stepper" id="fs-ml"></div>
+        </div>
+        <input type="text" class="fs-note" id="fs-note" data-i18n-placeholder="manual.notePlaceholder" placeholder="Note (optional)" autocomplete="off" />
+        <div class="fs-actions">
+          <button type="button" class="fs-startnow" id="fs-startnow" data-i18n="feed.startNow">▶ Start now</button>
+          <button type="button" class="fs-save" id="fs-save" data-i18n="feed.save">Save</button>
+        </div>
+      </div>
+    </div>
+    <div class="toast" id="toast" role="status" hidden><span id="toast-msg"></span><button type="button" id="toast-undo" data-i18n="feed.undo">Undo</button></div>
 
     <!-- Shared note bar (pinned — works on every tab) -->
     <section class="card notes-common">
@@ -284,6 +371,8 @@
   </div>
 
   <script src="i18n.js"></script>
+  <script src="feed.js"></script>
+  <script src="stats.js"></script>
   <script src="app.js"></script>
   <script src="editor.js"></script>
 </body>

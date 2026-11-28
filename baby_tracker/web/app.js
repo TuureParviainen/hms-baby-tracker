@@ -102,7 +102,7 @@
   var addonSlug = "";           // this add-on's Supervisor slug (config deep link)
   var appTz = "";               // add-on's IANA timezone (anchors the datetime pickers)
   var timeFmt = "12h";          // from /api/config time_format ("12h" | "24h")
-  var PANELS = { get_ready: 1, baby: 1, contractions: 1, health: 1, growth: 1, supplies: 1 };
+  var PANELS = { get_ready: 1, baby: 1, contractions: 1, health: 1, growth: 1, supplies: 1, stats: 1 };
 
   // --- Module visibility (SDD-005) ----------------------------------------
   // `hidden_modules` from /api/config, as a lookup. Presentation only: hidden
@@ -476,6 +476,18 @@
     return icon + " " + display + fmtType(sub);
   }
 
+  // " · Left · 13 min · 80 ml" for breast feeds / pumps logged from the feed sheet.
+  function feedDetail(e) {
+    var bits = [];
+    if (e.event_type === "feed" && e.event_subtype === "breast" && e.side) bits.push(e.side === "L" ? t("feed.sideL") : t("feed.sideR"));
+    if (e.event_type === "feed" || e.event_type === "pump") {
+      if (e.duration_min !== null && e.duration_min !== undefined) bits.push(Math.round(e.duration_min) + " " + t("unit.min"));
+      else if (e.side && e.event_type === "feed") bits.push(t("feed.running"));
+      if (e.value !== null && e.value !== undefined && e.value_unit === "ml") bits.push(Math.round(e.value) + " ml");
+    }
+    return bits.length ? " · " + bits.join(" · ") : "";
+  }
+
   function renderJournal(entries) {
     var ul = document.getElementById("journal");
     ul.textContent = "";
@@ -490,7 +502,7 @@
       var li = document.createElement("li");
       var left = document.createElement("span");
       left.className = "j-label";
-      left.textContent = journalLabel(e);
+      left.textContent = journalLabel(e) + feedDetail(e);
       if (e.note) {
         var n = document.createElement("span");
         n.className = "j-note";
@@ -580,6 +592,17 @@
 
     box.appendChild(time); box.appendChild(note);
     box.appendChild(save); box.appendChild(del);
+    var sheetable = (entry.event_type === "feed" && entry.event_subtype === "breast") || entry.event_type === "pump";
+    if (sheetable && window.BTFeed) {
+      var more = document.createElement("button");
+      more.className = "j-remind-btn";
+      more.textContent = t("feed.editDetails");
+      more.addEventListener("click", function () {
+        editingId = null; li.classList.remove("open"); box.remove();
+        window.BTFeed.openEdit(entry);
+      });
+      box.appendChild(more);
+    }
     if (visible("card.reminders")) box.appendChild(remind);
     box.appendChild(cancel);
     li.appendChild(box);
@@ -1011,6 +1034,8 @@
         if (editingId === null) renderJournal(lastEntries);
         renderContractionReadout();
         renderHealthReadout();
+        if (window.BTFeed) window.BTFeed.onRefresh();
+        if (currentTab === "stats" && window.BTStats) window.BTStats.onRefresh();
         loadSummary();
         loadReminders();
         if (currentTab === "supplies") loadSupplies();
@@ -1042,6 +1067,10 @@
     if (opt.payload.event_subtype) payload.event_subtype = opt.payload.event_subtype;
     if (noteVal) payload.note = noteVal;
     if (iso) payload.logged_at = iso;
+    if (window.BTFeed) {
+      var extra = window.BTFeed.manualExtras(payload);
+      Object.keys(extra).forEach(function (k) { payload[k] = extra[k]; });
+    }
     apiPost("api/event", payload)
       .then(function () {
         document.getElementById("manual-note").value = "";
@@ -1485,6 +1514,7 @@
     if (name === "get_ready") loadChecklist();
     if (name === "growth") loadGrowth();
     if (name === "health") renderHealthReadout();
+    if (name === "stats" && window.BTStats) window.BTStats.load();
   }
 
   function wireTabs() {
@@ -1516,7 +1546,12 @@
       GROUPS[gid].forEach(function (def) {
         if (!groupOn || !visible(moduleOf(def[2]))) return;
         var btn = makeTile(t(def[0]), def[1], def[3], def[4]);
-        btn.addEventListener("click", function () { sendEvent(def[2], btn); });
+        var p = def[2];
+        var sheet = window.BTFeed && ((p.event_type === "feed" && p.event_subtype === "breast") || p.event_type === "pump");
+        if (sheet) btn.setAttribute("data-sheet", p.event_type === "pump" ? "pump-" + p.event_subtype : "breast");
+        btn.addEventListener("click", function () {
+          if (sheet) window.BTFeed.openNew(p, btn); else sendEvent(p, btn);
+        });
         container.appendChild(btn);
       });
       // A group whose tiles are all hidden loses its heading too, otherwise the
@@ -1765,6 +1800,21 @@
   }
   // Exposed so editor.js can re-apply after a save without a reload.
   window.BTApplyLanguage = applyLanguage;
+  // Shared helpers for feed.js (feed sheet) and stats.js (Stats tab).
+  window.BT = {
+    apiGet: apiGet, apiPost: apiPost, apiPatch: apiPatch, apiDelete: apiDelete,
+    refresh: refresh, setStatus: setStatus, visible: visible,
+    toLocalInput: toLocalInput, nowLocalInput: nowLocalInput,
+    isoToLocalInput: isoToLocalInput, localInputToIso: localInputToIso,
+    fmtAgo: fmtAgo,
+    manualType: function () {
+      var sel = document.getElementById("manual-type");
+      var o = sel ? visibleEventOptions()[sel.selectedIndex] : null;
+      return o ? o.payload : null;
+    },
+    tz: function () { return appTz; },
+    timeFmt: function () { return timeFmt; },
+  };
 
   function init() {
     // Wire listeners once. Anything that renders translated text is built

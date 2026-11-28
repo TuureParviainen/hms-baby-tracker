@@ -163,7 +163,7 @@ def test_every_key_used_in_source_exists():
     """Catches a typo'd key in index.html or app.js with no JS test runner."""
     en = keys(catalog("en"))
     js = (WEB / "app.js").read_text(encoding="utf-8")
-    ed = (WEB / "editor.js").read_text(encoding="utf-8")
+    ed = "".join((WEB / f).read_text(encoding="utf-8") for f in ("editor.js", "feed.js", "stats.js"))
     html = (WEB / "index.html").read_text(encoding="utf-8")
     used = set(re.findall(r'\bt\(\s*"([^"]+)"', js + ed))
     used |= set(re.findall(r'data-i18n(?:-placeholder|-title|-aria)?="([^"]+)"', html))
@@ -179,7 +179,7 @@ def test_no_orphaned_catalog_keys():
     """Every English key must be reachable from the SPA, the editor or Python."""
     en = keys(catalog("en"))
     blob = "".join((WEB / f).read_text(encoding="utf-8")
-                   for f in ("app.js", "editor.js", "index.html"))
+                   for f in ("app.js", "editor.js", "feed.js", "stats.js", "index.html"))
     py = "".join((Path(__file__).resolve().parent.parent / "app" / f).read_text(encoding="utf-8")
                  for f in ("display.py", "scheduler.py", "i18n.py", "db.py"))
     orphans = []

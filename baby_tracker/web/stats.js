@@ -1,0 +1,550 @@
+/* Stats tab: feeding / sleep / pumping patterns (day, week, month).
+ *
+ * Data comes from GET api/stats (app/analytics.py). The main chart is a
+ * "pattern" chart: one row per day, x = 24 h starting at the chosen day-start
+ * hour (06:00 by default, so a night's sleep is not cut in two). Sleep fills
+ * the row, feeds are inner bars coloured by side (blue = Left, orange = Right,
+ * grey hatched = untagged), pumps are diamonds, bottles are dots. Week and
+ * month add per-day bars for feeding minutes and sleep hours with the average.
+ * Tap any mark: its details show in the readout line (phones have no hover).
+ * Hand-built SVG like the Growth sparkline: no chart library, no CDN.
+ */
+(function () {
+  "use strict";
+
+  var NS = "http://www.w3.org/2000/svg";
+  var C = {
+    L: "#5B9BF0", R: "#F0A04B", sleep: "#4A4270", sleepOpen: "#5E548C",
+    untagged: "#8A8597", bottle: "#5BD6A0", pump: "#D98CE0", now: "#FFB877",
+    grid: "#2E2B38", text: "#9A95A8", feedBar: "#FFB877",
+  };
+  var STEP = { day: 1, week: 7, month: 30 };
+
+  // Which kinds the charts draw (filter chips). Stored per browser.
+  var KINDS = ["breast", "bottle", "pump", "sleep", "diaper"];
+  var KIND_ICON = { breast: "🤱", bottle: "🍼", pump: "🫙", sleep: "😴", diaper: "🧷" };
+  var KIND_KEY = { breast: "btn.breast", bottle: "btn.bottle", pump: "journal.pump",
+                   sleep: "stats.sleep", diaper: "journal.diaper" };
+  var shown = (function () {
+    var s = recall("bt_st_show"), o = {};
+    KINDS.forEach(function (k) { o[k] = !s || s.split(",").indexOf(k) >= 0; });
+    return o;
+  })();
+  function kindOf(it) {
+    if (it.type === "sleep" || it.type === "pump" || it.type === "diaper") return it.type;
+    return it.sub === "breast" ? "breast" : "bottle";   // bottle + solid share a chip
+  }
+  function isShown(it) { return shown[kindOf(it)]; }
+
+  var view = recall("bt_st_view") || "day";
+  var startHour = +(recall("bt_st_hour") || 6);
+  var anchor = null;      // "YYYY-MM-DD" of the last day shown; null = today
+  var data = null;
+  var marks = [];
+  var loading = false;
+
+  function $(id) { return document.getElementById(id); }
+  function BT() { return window.BT; }
+  function store(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
+  function recall(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function loc() { return (window.I18N && I18N.locale) || "en"; }
+  function h12() { return BT().timeFmt() === "12h"; }
+
+  function el(tag, attrs, parent) {
+    var n = document.createElementNS(NS, tag);
+    Object.keys(attrs || {}).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+    if (parent) parent.appendChild(n);
+    return n;
+  }
+  function fmtClock(ms) {
+    try {
+      return new Intl.DateTimeFormat(loc(), { hour: "2-digit", minute: "2-digit", hour12: h12(),
+        timeZone: BT().tz() || undefined }).format(new Date(ms));
+    } catch (e) { return new Date(ms).toTimeString().slice(0, 5); }
+  }
+  function fmtDay(iso, long) {
+    var p = iso.split("-");
+    var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], 12));
+    try {
+      return new Intl.DateTimeFormat(loc(), long
+        ? { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }
+        : { weekday: "short", day: "numeric", timeZone: "UTC" }).format(d);
+    } catch (e) { return iso; }
+  }
+  function fmtMin(m) {
+    if (m === null || m === undefined) return "—";
+    m = Math.round(m);
+    if (m < 60) return m + " " + t("unit.min");
+    var h = Math.floor(m / 60), r = m % 60;
+    return h + t("unit.h") + (r ? " " + (r < 10 ? "0" : "") + r + t("unit.m") : "");
+  }
+  function hourLabel(h) {
+    if (!h12()) return (h < 10 ? "0" : "") + h;
+    var s = h % 12 === 0 ? 12 : h % 12;
+    return s + (h < 12 ? "a" : "p");
+  }
+  function addDays(iso, n) {
+    var p = iso.split("-");
+    var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + n, 12));
+    return d.toISOString().slice(0, 10);
+  }
+  function sideWord(s) { return s === "L" ? t("feed.sideL") : s === "R" ? t("feed.sideR") : ""; }
+
+  // --- load -------------------------------------------------------------------
+  function load() {
+    if (loading || !BT()) return;
+    loading = true;
+    var q = "api/stats?view=" + view + "&start_hour=" + startHour + (anchor ? "&date=" + anchor : "");
+    BT().apiGet(q).then(function (d) {
+      data = d;
+      if (!anchor) data._today = d.date;
+      render();
+    }).catch(function (err) {
+      BT().setStatus(t("err.failed", { msg: err.message }), true);
+    }).then(function () { loading = false; });
+  }
+  var todayIso = null;
+  function onRefresh() { if (!anchor) load(); }
+
+  // --- render -----------------------------------------------------------------
+  function render() {
+    if (!data) return;
+    if (!anchor) todayIso = data.date;
+    var segs = document.querySelectorAll(".st-views .seg-btn");
+    for (var i = 0; i < segs.length; i++) {
+      var on = segs[i].getAttribute("data-view") === view;
+      segs[i].classList.toggle("on", on);
+      segs[i].setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    var days = data.days;
+    $("st-range").textContent = days.length === 1 ? fmtDay(days[0].date, true)
+      : fmtDay(days[0].date, true) + " – " + fmtDay(days[days.length - 1].date, true);
+    $("st-next").disabled = !anchor || (todayIso && anchor >= todayIso);
+    $("st-start-hour").value = String(startHour);
+    renderKpis();
+    renderFilters();
+    if (view === "day") renderClock(); else renderPattern();
+    renderLegend();
+    $("st-bars-wrap").hidden = view === "day";
+    if (view !== "day") renderBars();
+    $("st-readout").textContent = t("stats.tapHint");
+  }
+
+  function tile(box, label, value, sub, cls) {
+    var d = document.createElement("div");
+    d.className = "st-kpi" + (cls ? " " + cls : "");
+    var v = document.createElement("div"); v.className = "st-kpi-v"; v.textContent = value;
+    var l = document.createElement("div"); l.className = "st-kpi-l"; l.textContent = label;
+    d.appendChild(v); d.appendChild(l);
+    if (sub) { var s = document.createElement("div"); s.className = "st-kpi-s"; s.textContent = sub; d.appendChild(s); }
+    box.appendChild(d);
+  }
+
+  function renderKpis() {
+    var box = $("st-kpis");
+    box.textContent = "";
+    var single = view === "day";
+    var k = single ? data.days[0].kpi : data.avg;
+    var note = single ? (data.days[0].partial ? t("stats.soFar") : "") :
+      t("stats.avgOver", { n: data.avg_days });
+    if (!k || (!single && !data.avg_days)) {
+      var p = document.createElement("div"); p.className = "st-empty";
+      p.textContent = t("stats.noData"); box.appendChild(p); return;
+    }
+    var lr = (k.L_min || 0) + (k.R_min || 0);
+    tile(box, t("stats.feeds"), String(Math.round(k.feeds * 10) / 10), note);
+    tile(box, t("stats.fedTime"), fmtMin(k.feed_min));
+    tile(box, t("stats.leftRight"), lr ? Math.round(100 * k.L_min / lr) + " / " + Math.round(100 * k.R_min / lr) + " %" : "—",
+         lr ? fmtMin(k.L_min) + " · " + fmtMin(k.R_min) : "");
+    tile(box, t("stats.sleep"), fmtMin(k.sleep_min));
+    tile(box, t("stats.longestSleep"), fmtMin(k.longest_sleep_min));
+    if (single) {
+      tile(box, t("stats.pumps"), String(k.pumps), k.pump_ml ? Math.round(k.pump_ml) + " ml" : "");
+      if (k.longest_feed_gap_min !== null) tile(box, t("stats.longestGap"), fmtMin(k.longest_feed_gap_min));
+      if (k.untagged_feeds) tile(box, t("stats.untagged"), String(k.untagged_feeds), t("stats.untaggedHint"), "warn");
+    } else {
+      tile(box, t("stats.pumps"), String(k.pumps), k.pump_ml ? Math.round(k.pump_ml) + " ml" : "");
+    }
+  }
+
+  // --- pattern chart ------------------------------------------------------------
+  function hatch(svg, id, color) {
+    var defs = svg.querySelector("defs") || el("defs", {}, svg);
+    var p = el("pattern", { id: id, width: 5, height: 5, patternUnits: "userSpaceOnUse",
+                            patternTransform: "rotate(45)" }, defs);
+    el("rect", { width: 5, height: 5, fill: "transparent" }, p);
+    el("line", { x1: 0, y1: 0, x2: 0, y2: 5, stroke: color, "stroke-width": 2 }, p);
+  }
+
+  function renderPattern() {
+    var box = $("st-pattern");
+    box.textContent = "";
+    marks = [];
+    var days = data.days;
+    var W = 360, LBL = view === "day" ? 4 : 44, X0 = LBL, X1 = W - 4, AX = 16;
+    var rowH = view === "day" ? 64 : view === "week" ? 26 : 12;
+    var gap = view === "month" ? 2 : 4;
+    var H = AX + days.length * (rowH + gap);
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, class: "st-svg", role: "img" });
+    el("title", {}, svg).textContent = t("stats.patternTitle");
+    hatch(svg, "st-h-untag", C.untagged);
+    hatch(svg, "st-h-nodata", "#2A2733");
+    // Hour axis
+    var stepH = view === "month" ? 6 : 3;
+    for (var h = 0; h <= 24; h += stepH) {
+      var x = X0 + (X1 - X0) * h / 24;
+      el("line", { x1: x, x2: x, y1: AX - 3, y2: H, stroke: C.grid, "stroke-width": 1 }, svg);
+      if (h < 24) {
+        var tx = el("text", { x: x + 2, y: 10, fill: C.text, "font-size": 9 }, svg);
+        tx.textContent = hourLabel((startHour + h) % 24);
+      }
+    }
+    days.forEach(function (d, i) {
+      var y = AX + i * (rowH + gap);
+      var span = d.end_ms - d.start_ms;
+      var X = function (ms) { return X0 + (X1 - X0) * (ms - d.start_ms) / span; };
+      if (LBL > 10 && (view === "week" || i % 7 === (days.length - 1) % 7)) {
+        var lt = el("text", { x: 0, y: y + Math.min(rowH, 14) - 3, fill: C.text, "font-size": 9 }, svg);
+        lt.textContent = fmtDay(d.date, false);
+      }
+      if (d.future) return;
+      el("rect", { x: X0, y: y, width: X1 - X0, height: rowH, rx: 3,
+                   fill: d.has_data ? "#1A1822" : "url(#st-h-nodata)" }, svg);
+      var clip = function (a, b) { return [Math.max(a, d.start_ms), Math.min(b, d.end_ms)]; };
+      // sleep first (background band)
+      data.intervals.forEach(function (it) {
+        if (it.type !== "sleep" || !shown.sleep) return;
+        var c = clip(it.start_ms, it.end_ms);
+        if (c[1] <= c[0]) return;
+        var r = el("rect", { x: X(c[0]), y: y, width: Math.max(1, X(c[1]) - X(c[0])), height: rowH,
+                             fill: it.open ? C.sleepOpen : C.sleep, rx: 2 }, svg);
+        addMark(r, it);
+      });
+      var inner = Math.max(4, Math.round(rowH * 0.55)), iy = y + (rowH - inner) / 2;
+      data.intervals.forEach(function (it) {
+        if (it.type === "sleep" || !isShown(it)) return;
+        var c = clip(it.start_ms, it.end_ms);
+        if (c[1] <= c[0]) return;
+        var x0 = X(c[0]), w = Math.max(2, X(c[1]) - x0);
+        if (it.type === "pump") {
+          var py = y + rowH - Math.max(3, rowH * 0.18);
+          var line = el("rect", { x: x0, y: py, width: w, height: Math.max(2, rowH * 0.14), fill: C.pump, rx: 1 }, svg);
+          addMark(line, it);
+          diamond(svg, x0, y + rowH / 2, Math.min(5, rowH / 3), it);
+          return;
+        }
+        var fill = it.untagged ? "url(#st-h-untag)" : (C[it.side] || C.untagged);
+        var r = el("rect", { x: x0, y: iy, width: w, height: inner, fill: fill, rx: 2 }, svg);
+        if (it.open) { r.setAttribute("stroke", C.now); r.setAttribute("stroke-dasharray", "3 2"); }
+        addMark(r, it);
+        if (w > 14 && inner >= 10 && it.side) {
+          var lt2 = el("text", { x: x0 + w / 2, y: iy + inner / 2 + 4, fill: "#14131A", "font-size": 10,
+                                 "font-weight": 700, "text-anchor": "middle" }, svg);
+          lt2.textContent = it.side;
+          lt2.style.pointerEvents = "none";
+        }
+      });
+      data.points.forEach(function (it) {
+        if (it.start_ms < d.start_ms || it.start_ms >= d.end_ms || !isShown(it)) return;
+        var x = X(it.start_ms);
+        if (it.type === "feed" && it.sub === "breast") {
+          addMark(el("rect", { x: x - 1.5, y: iy, width: 3, height: inner, fill: C.untagged }, svg), it);
+        } else if (it.type === "feed") {
+          addMark(el("circle", { cx: x, cy: y + rowH / 2, r: Math.min(4, rowH / 3), fill: C.bottle }, svg), it);
+        } else if (it.type === "pump") {
+          diamond(svg, x, y + rowH / 2, Math.min(5, rowH / 3), it);
+        } else if (it.type === "diaper" && view === "day") {
+          addMark(el("rect", { x: x - 1, y: y + rowH - 6, width: 2, height: 6, fill: "#C8B89A" }, svg), it);
+        }
+      });
+      if (d.partial && data.now_ms >= d.start_ms && data.now_ms < d.end_ms) {
+        var nx = X(data.now_ms);
+        el("line", { x1: nx, x2: nx, y1: y - 2, y2: y + rowH + 2, stroke: C.now, "stroke-width": 1.5 }, svg);
+      }
+    });
+    svg.addEventListener("click", function (e) {
+      var i = e.target.getAttribute && e.target.getAttribute("data-m");
+      if (i !== null && i !== undefined && marks[+i]) showMark(marks[+i]);
+    });
+    box.appendChild(svg);
+    $("st-summary").textContent = summaryText();
+  }
+  // --- filter chips -------------------------------------------------------------
+  function renderFilters() {
+    var box = $("st-filters");
+    box.textContent = "";
+    KINDS.forEach(function (k) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "st-filter" + (shown[k] ? " on" : "");
+      b.setAttribute("aria-pressed", shown[k] ? "true" : "false");
+      b.textContent = KIND_ICON[k] + " " + t(KIND_KEY[k]);
+      b.addEventListener("click", function () {
+        shown[k] = !shown[k];
+        store("bt_st_show", KINDS.filter(function (x) { return shown[x]; }).join(","));
+        render();
+      });
+      box.appendChild(b);
+    });
+  }
+
+  // --- day view: 24 h clock ---------------------------------------------------------
+  // Midnight at the top, clockwise. Outer ring = sleep, middle ring = feeds
+  // (arcs coloured by side, dots for bottles), inner ring = pumps, innermost
+  // ticks = diapers. The centre shows fed time and sleep for the day.
+  function renderClock() {
+    var box = $("st-pattern");
+    box.textContent = "";
+    marks = [];
+    var d = data.days[0];
+    var S = 372, cx = S / 2, cy = S / 2;
+    var svg = el("svg", { viewBox: "0 0 " + S + " " + S, class: "st-svg st-clock", role: "img" });
+    el("title", {}, svg).textContent = t("stats.patternTitle");
+    hatch(svg, "st-h-untag", C.untagged);
+    function ang(ms) {
+      var h = (startHour + (ms - d.start_ms) / 3600000) % 24;
+      return h / 24 * 2 * Math.PI;
+    }
+    function pt(a, r) { return [cx + r * Math.sin(a), cy - r * Math.cos(a)]; }
+    function arc(a0, a1, r0, r1) {
+      if (a1 - a0 < 0.012) a1 = a0 + 0.012;
+      if (a1 - a0 >= 2 * Math.PI) a1 = a0 + 2 * Math.PI - 0.0001;
+      var big = (a1 - a0) > Math.PI ? 1 : 0;
+      var p0 = pt(a0, r1), p1 = pt(a1, r1), p2 = pt(a1, r0), p3 = pt(a0, r0);
+      return "M" + p0 + " A" + r1 + " " + r1 + " 0 " + big + " 1 " + p1 +
+        " L" + p2 + " A" + r0 + " " + r0 + " 0 " + big + " 0 " + p3 + " Z";
+    }
+    function seg(ms0, ms1) {
+      var a0 = ang(ms0), a1 = a0 + (ms1 - ms0) / 3600000 / 24 * 2 * Math.PI;
+      return [a0, a1];
+    }
+    var R = { sleep: [128, 150], feed: [96, 122], pump: [78, 90], diaper: [66, 72] };
+    // rings + hour ticks
+    [R.sleep, R.feed, R.pump].forEach(function (r) {
+      el("circle", { cx: cx, cy: cy, r: (r[0] + r[1]) / 2, fill: "none", stroke: "#1F1D27",
+                     "stroke-width": r[1] - r[0] }, svg);
+    });
+    for (var h = 0; h < 24; h++) {
+      var a = h / 24 * 2 * Math.PI, major = h % 3 === 0;
+      var p1 = pt(a, 153), p2 = pt(a, major ? 160 : 156);
+      el("line", { x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], stroke: C.text, "stroke-width": 1 }, svg);
+      if (major) {
+        var lp = pt(a, 172);
+        var tx = el("text", { x: lp[0], y: lp[1] + 3, fill: C.text, "font-size": 10, "text-anchor": "middle" }, svg);
+        tx.textContent = hourLabel(h);
+      }
+    }
+    var clip = function (a0, b0) { return [Math.max(a0, d.start_ms), Math.min(b0, d.end_ms)]; };
+    data.intervals.forEach(function (it) {
+      if (!isShown(it)) return;
+      var c = clip(it.start_ms, it.end_ms);
+      if (c[1] <= c[0]) return;
+      var s = seg(c[0], c[1]), r, fill;
+      if (it.type === "sleep") { r = R.sleep; fill = it.open ? C.sleepOpen : C.sleep; }
+      else if (it.type === "pump") { r = R.pump; fill = C.pump; }
+      else { r = R.feed; fill = it.untagged ? "url(#st-h-untag)" : (C[it.side] || C.untagged); }
+      var p = el("path", { d: arc(s[0], s[1], r[0], r[1]), fill: fill }, svg);
+      if (it.open) { p.setAttribute("stroke", C.now); p.setAttribute("stroke-dasharray", "3 2"); }
+      addMark(p, it);
+    });
+    data.points.forEach(function (it) {
+      if (it.start_ms < d.start_ms || it.start_ms >= d.end_ms || !isShown(it)) return;
+      var a = ang(it.start_ms);
+      if (it.type === "diaper") {
+        var q1 = pt(a, R.diaper[0]), q2 = pt(a, R.diaper[1]);
+        addMark(el("line", { x1: q1[0], y1: q1[1], x2: q2[0], y2: q2[1], stroke: "#C8B89A",
+                             "stroke-width": 3, "stroke-linecap": "round" }, svg), it);
+      } else if (it.type === "pump") {
+        var pp = pt(a, (R.pump[0] + R.pump[1]) / 2);
+        diamond(svg, pp[0], pp[1], 5, it);
+      } else if (it.sub === "breast") {
+        addMark(el("path", { d: arc(a, a + 0.02, R.feed[0], R.feed[1]), fill: C.untagged }, svg), it);
+      } else {
+        var bp = pt(a, (R.feed[0] + R.feed[1]) / 2);
+        addMark(el("circle", { cx: bp[0], cy: bp[1], r: 5, fill: C.bottle }, svg), it);
+      }
+    });
+    if (d.partial && data.now_ms >= d.start_ms && data.now_ms < d.end_ms) {
+      var na = ang(data.now_ms), n1 = pt(na, 60), n2 = pt(na, 152);
+      el("line", { x1: n1[0], y1: n1[1], x2: n2[0], y2: n2[1], stroke: C.now, "stroke-width": 1.5 }, svg);
+    }
+    var k = d.kpi;
+    var c1 = el("text", { x: cx, y: cy - 6, fill: "#F2EFF7", "font-size": 20, "font-weight": 800,
+                          "text-anchor": "middle" }, svg);
+    c1.textContent = fmtMin(k.feed_min);
+    var c2 = el("text", { x: cx, y: cy + 10, fill: C.text, "font-size": 10, "text-anchor": "middle" }, svg);
+    c2.textContent = t("stats.fedTime");
+    var c3 = el("text", { x: cx, y: cy + 28, fill: "#A9A0D8", "font-size": 12, "text-anchor": "middle" }, svg);
+    c3.textContent = "😴 " + fmtMin(k.sleep_min);
+    svg.addEventListener("click", function (e) {
+      var i = e.target.getAttribute && e.target.getAttribute("data-m");
+      if (i !== null && i !== undefined && marks[+i]) showMark(marks[+i]);
+    });
+    box.appendChild(svg);
+    $("st-summary").textContent = summaryText();
+  }
+
+  function diamond(svg, x, y, r, it) {
+    addMark(el("path", { d: "M" + x + " " + (y - r) + " L" + (x + r) + " " + y + " L" + x + " " + (y + r) +
+                         " L" + (x - r) + " " + y + " Z", fill: C.pump }, svg), it);
+  }
+  function addMark(node, it) {
+    node.setAttribute("data-m", marks.length);
+    node.style.cursor = "pointer";
+    marks.push(it);
+  }
+  function showMark(it) {
+    var s = fmtClock(it.start_ms), txt;
+    var range = it.end_ms ? s + "–" + (it.open ? t("stats.now") : fmtClock(it.end_ms)) : s;
+    var len = it.end_ms ? fmtMin((it.end_ms - it.start_ms) / 60000) : "";
+    if (it.type === "sleep") txt = "😴 " + t("stats.sleep") + " " + range + " · " + len;
+    else if (it.type === "pump") txt = "🫙 " + t("journal.pump") + " " + range + (sideWord(it.side) ? " · " + sideWord(it.side) : "") +
+      (len ? " · " + len : "") + (it.ml ? " · " + Math.round(it.ml) + " ml" : "");
+    else if (it.type === "feed" && it.sub === "breast")
+      txt = "🤱 " + range + " · " + (it.side ? sideWord(it.side) : t("stats.noSide")) +
+        (it.end_ms ? " · " + len : " · " + t("stats.noLength"));
+    else if (it.type === "feed") txt = (it.sub === "solid" ? "🍎 " : "🍼 ") + s + (it.ml ? " · " + Math.round(it.ml) + " ml" : "");
+    else txt = "🧷 " + s;
+    $("st-readout").textContent = txt;
+  }
+
+  function renderLegend() {
+    var box = $("st-legend");
+    box.textContent = "";
+    [["sleep", t("stats.sleep")], ["L", t("feed.sideL")], ["R", t("feed.sideR")],
+     ["untagged", t("stats.untagged")], ["bottle", t("btn.bottle")], ["pump", t("journal.pump")]]
+      .forEach(function (x) {
+        var s = document.createElement("span"); s.className = "st-key";
+        var sw = document.createElement("i"); sw.className = "st-sw st-sw-" + x[0];
+        sw.style.background = x[0] === "untagged"
+          ? "repeating-linear-gradient(45deg," + C.untagged + " 0 2px,transparent 2px 4px)" : C[x[0]];
+        s.appendChild(sw); s.appendChild(document.createTextNode(x[1]));
+        box.appendChild(s);
+      });
+  }
+
+  // --- per-day bars (week / month) -----------------------------------------------
+  function renderBars() {
+    var box = $("st-bars");
+    box.textContent = "";
+    var days = data.days.filter(function (d) { return !d.future; });
+    [["feed_min", t("stats.fedPerDay"), C.feedBar, function (v) { return fmtMin(v); }],
+     ["sleep_min", t("stats.sleepPerDay"), C.sleepOpen, function (v) { return fmtMin(v); }]]
+      .forEach(function (spec) {
+        var key = spec[0];
+        var W = 360, H = 86, X0 = 4, X1 = W - 4, top = 14, bot = H - 14;
+        var vals = days.map(function (d) { return d.has_data ? d.kpi[key] : null; });
+        var max = Math.max.apply(null, vals.map(function (v) { return v || 0; }).concat([1]));
+        var svg = el("svg", { viewBox: "0 0 " + W + " " + H, class: "st-svg st-bars", role: "img" });
+        el("title", {}, svg).textContent = spec[1];
+        var head = el("text", { x: 4, y: 10, fill: C.text, "font-size": 9 }, svg);
+        var avg = data.avg && data.avg[key];
+        head.textContent = spec[1] + (avg !== undefined ? " · " + t("stats.avg") + " " + spec[3](avg) : "");
+        var bw = (X1 - X0) / days.length;
+        days.forEach(function (d, i) {
+          var v = vals[i];
+          var x = X0 + i * bw + bw * 0.15, w = bw * 0.7;
+          if (v === null) {
+            el("rect", { x: x, y: bot - 2, width: w, height: 2, fill: C.grid }, svg);
+          } else {
+            var hgt = (bot - top) * v / max;
+            var r = el("rect", { x: x, y: bot - hgt, width: w, height: Math.max(1, hgt), rx: 2,
+                                 fill: spec[2], opacity: d.partial ? 0.45 : 0.9 }, svg);
+            r.setAttribute("data-m", marks.length);
+            r.style.cursor = "pointer";
+            marks.push({ type: "_bar", label: fmtDay(d.date, true) + " · " + spec[1] + ": " + spec[3](v) +
+                         (d.partial ? " (" + t("stats.soFar") + ")" : "") });
+          }
+          if (view === "week" || i % 7 === (days.length - 1) % 7) {
+            var lt = el("text", { x: X0 + i * bw + bw / 2, y: H - 3, fill: C.text, "font-size": 8,
+                                  "text-anchor": "middle" }, svg);
+            lt.textContent = view === "week" ? fmtDay(d.date, false).split(" ")[0] : d.date.slice(8);
+          }
+        });
+        if (avg) {
+          var ay = bot - (bot - top) * avg / max;
+          el("line", { x1: X0, x2: X1, y1: ay, y2: ay, stroke: C.text, "stroke-dasharray": "4 3",
+                       "stroke-width": 1 }, svg);
+        }
+        svg.addEventListener("click", function (e) {
+          var i = e.target.getAttribute && e.target.getAttribute("data-m");
+          var m = i !== null && i !== undefined ? marks[+i] : null;
+          if (m && m.type === "_bar") $("st-readout").textContent = m.label;
+        });
+        box.appendChild(svg);
+      });
+  }
+
+  function summaryText() {
+    var k = view === "day" ? data.days[0].kpi : data.avg;
+    if (!k || !k.feeds) return t("stats.noData");
+    return t("stats.srSummary", { feeds: k.feeds, fed: fmtMin(k.feed_min), sleep: fmtMin(k.sleep_min) });
+  }
+
+  // --- old-note backfill ------------------------------------------------------------
+  function backfill(apply) {
+    var box = $("st-backfill-box");
+    box.hidden = false;
+    box.textContent = t("stats.backfillLoading");
+    BT().apiPost("api/backfill/notes" + (apply ? "?apply=true" : ""), {}).then(function (r) {
+      box.textContent = "";
+      var p = document.createElement("p");
+      p.textContent = apply ? t("stats.backfillDone", { n: r.applied })
+        : t("stats.backfillPreview", { n: r.fillable, flagged: r.flagged });
+      box.appendChild(p);
+      if (!apply) {
+        var ul = document.createElement("ul");
+        r.candidates.slice(0, 12).forEach(function (c) {
+          var li = document.createElement("li");
+          var fill = [];
+          if (c.fill.side) fill.push(sideWord(c.fill.side));
+          if (c.fill.duration_min !== undefined) fill.push(c.fill.duration_min + " " + t("unit.min"));
+          li.textContent = "“" + c.note + "” → " + (c.flag ? "⚠ " + c.flag : fill.join(" · "));
+          if (c.flag) li.className = "flag";
+          ul.appendChild(li);
+        });
+        box.appendChild(ul);
+        if (r.fillable) {
+          var b = document.createElement("button");
+          b.type = "button"; b.className = "btn-save";
+          b.textContent = t("stats.backfillApply", { n: r.fillable });
+          b.addEventListener("click", function () { backfill(true); });
+          box.appendChild(b);
+        }
+      } else {
+        load();
+        BT().refresh();
+      }
+    }).catch(function (err) { box.textContent = t("err.failed", { msg: err.message }); });
+  }
+
+  // --- wiring -----------------------------------------------------------------------
+  function wire() {
+    var segs = document.querySelectorAll(".st-views .seg-btn");
+    for (var i = 0; i < segs.length; i++) {
+      (function (b) {
+        b.addEventListener("click", function () {
+          view = b.getAttribute("data-view"); store("bt_st_view", view); load();
+        });
+      })(segs[i]);
+    }
+    $("st-prev").addEventListener("click", function () {
+      anchor = addDays(anchor || todayIso || data.date, -STEP[view]); load();
+    });
+    $("st-next").addEventListener("click", function () {
+      if (!anchor) return;
+      var n = addDays(anchor, STEP[view]);
+      anchor = (todayIso && n >= todayIso) ? null : n;
+      load();
+    });
+    $("st-start-hour").addEventListener("change", function () {
+      startHour = +$("st-start-hour").value; store("bt_st_hour", startHour); anchor = null; load();
+    });
+    $("st-backfill").addEventListener("click", function () { backfill(false); });
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);
+  else wire();
+
+  window.BTStats = { load: load, onRefresh: onRefresh };
+})();
