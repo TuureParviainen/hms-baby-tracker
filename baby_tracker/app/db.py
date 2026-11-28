@@ -24,6 +24,12 @@ from .timefmt import clock, normalize
 # Sentinel for partial updates: distinguishes "leave unchanged" from "set NULL".
 _UNSET = object()
 
+# Every event SELECT reads the same columns (one list, both backends).
+# side/duration_min: breast/pump side ("L"/"R") and minutes. A pump amount
+# rides on the generic value/value_unit pair ("ml"), like growth readings.
+EVENT_COLS = ("id, event_type, event_subtype, note, logged_at, value, value_unit, "
+              "reminder_id, side, duration_min")
+
 # Get Ready tab: popular prep suggestions seeded when the table is first
 # created (all editable). Catalog keys, so the seeds follow the `language`
 # option instead of always arriving in English.
@@ -61,12 +67,28 @@ REMINDER_FIELDS = (
 # fresh primary keys (no sequence surgery, no clashes with existing rows).
 EXPORT_TABLES = {
     "baby_events": ("event_type", "event_subtype", "note", "logged_at", "value",
-                    "value_unit", "reminder_id"),
+                    "value_unit", "reminder_id", "side", "duration_min"),
     "baby_supplies": SUPPLY_FIELDS,
     "baby_checklist": ("label", "position", "done", "done_at", "updated_at"),
     "baby_summaries": ("text", "provider", "source", "generated_at", "day"),
     "baby_reminders": REMINDER_FIELDS,
 }
+
+# Schema 2: events carry side/duration_min, and reminders carry their old `id`
+# (as `_id`) so a restore can re-point baby_events.reminder_id at the NEW ids.
+EXPORT_SCHEMA = 2
+# Restore order: reminders first, so their old->new id map exists before events.
+IMPORT_ORDER = ("baby_reminders", "baby_supplies", "baby_checklist",
+                "baby_summaries", "baby_events")
+
+
+def _remap_reminder(r: dict, id_map: dict):
+    """New reminder id for an imported event (old backups: keep as-is)."""
+    old = r.get("reminder_id")
+    if old is None or not id_map:
+        return old
+    return id_map.get(int(old))
+
 
 # Timestamp columns that Postgres stores as timestamptz (need datetime on insert).
 _PG_TS_COLS = {"logged_at"}
@@ -152,7 +174,9 @@ CREATE TABLE IF NOT EXISTS baby_events (
     -- The reminder series this row was logged from, when it was (SDD-008).
     -- Only a row carrying it re-anchors that series' countdown, so two medicine
     -- series never reset each other. NULL for every ordinary log.
-    reminder_id   INTEGER
+    reminder_id   INTEGER,
+    side          TEXT,
+    duration_min  REAL
 );
 CREATE INDEX IF NOT EXISTS idx_baby_events_logged_at ON baby_events (logged_at DESC);
 CREATE INDEX IF NOT EXISTS idx_baby_events_type ON baby_events (event_type);
@@ -242,6 +266,10 @@ class SqliteDatabase:
                 await db.execute("ALTER TABLE baby_events ADD COLUMN value_unit TEXT")
             if "reminder_id" not in cols:
                 await db.execute("ALTER TABLE baby_events ADD COLUMN reminder_id INTEGER")
+            if "side" not in cols:
+                await db.execute("ALTER TABLE baby_events ADD COLUMN side TEXT")
+            if "duration_min" not in cols:
+                await db.execute("ALTER TABLE baby_events ADD COLUMN duration_min REAL")
             if fresh:
                 now = _now_iso()
                 labels = default_checklist() if seed is None else seed
@@ -261,6 +289,8 @@ class SqliteDatabase:
         value: float | None = None,
         value_unit: str | None = None,
         reminder_id: int | None = None,
+        side: str | None = None,
+        duration_min: float | None = None,
     ) -> int:
         import aiosqlite
 
@@ -268,9 +298,10 @@ class SqliteDatabase:
         async with aiosqlite.connect(self.path) as db:
             cur = await db.execute(
                 "INSERT INTO baby_events (event_type, event_subtype, note, logged_at, "
-                "value, value_unit, reminder_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "value, value_unit, reminder_id, side, duration_min) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (event_type, event_subtype or None, note or None, logged_at,
-                 value, value_unit or None, reminder_id),
+                 value, value_unit or None, reminder_id, side or None, duration_min),
             )
             await db.commit()
             return cur.lastrowid
@@ -282,7 +313,7 @@ class SqliteDatabase:
         async with aiosqlite.connect(self.path) as db:
             db.row_factory = aiosqlite.Row
             cur = await db.execute(
-                "SELECT id, event_type, event_subtype, note, logged_at, value, value_unit, reminder_id "
+                f"SELECT {EVENT_COLS} "
                 "FROM baby_events ORDER BY logged_at DESC LIMIT ?",
                 (limit,),
             )
@@ -300,7 +331,7 @@ class SqliteDatabase:
         async with aiosqlite.connect(self.path) as db:
             db.row_factory = aiosqlite.Row
             cur = await db.execute(
-                "SELECT id, event_type, event_subtype, note, logged_at, value, value_unit, reminder_id "
+                f"SELECT {EVENT_COLS} "
                 "FROM baby_events WHERE event_type = ? ORDER BY logged_at DESC LIMIT 1",
                 (event_type,),
             )
@@ -332,7 +363,7 @@ class SqliteDatabase:
         async with aiosqlite.connect(self.path) as db:
             db.row_factory = aiosqlite.Row
             cur = await db.execute(
-                "SELECT id, event_type, event_subtype, note, logged_at, value, value_unit, reminder_id "
+                f"SELECT {EVENT_COLS} "
                 "FROM baby_events WHERE id = ?",
                 (event_id,),
             )
@@ -340,7 +371,8 @@ class SqliteDatabase:
         return _clean_row(dict(r)) if r else None
 
     async def update_event(self, event_id: int, logged_at=_UNSET, note=_UNSET,
-                           event_subtype=_UNSET) -> dict | None:
+                           event_subtype=_UNSET, side=_UNSET, duration_min=_UNSET,
+                           value=_UNSET, value_unit=_UNSET) -> dict | None:
         """Partial update; fields left as _UNSET are untouched. Returns the row."""
         import aiosqlite
 
@@ -351,6 +383,10 @@ class SqliteDatabase:
             sets.append("note = ?"); vals.append(note or None)
         if event_subtype is not _UNSET:
             sets.append("event_subtype = ?"); vals.append(event_subtype or None)
+        for col, v in (("side", side), ("duration_min", duration_min),
+                       ("value", value), ("value_unit", value_unit)):
+            if v is not _UNSET:
+                sets.append(f"{col} = ?"); vals.append(None if v == "" else v)
         if sets:
             vals.append(event_id)
             async with aiosqlite.connect(self.path) as db:
@@ -368,6 +404,21 @@ class SqliteDatabase:
             await db.commit()
             return cur.rowcount > 0
 
+    async def events_of_types(self, types) -> list[dict]:
+        """Every event of the given types (analytics). Filtering by time happens
+        in Python: logged_at TEXT carries mixed UTC offsets, so a string range
+        compare would be wrong around offset changes."""
+        import aiosqlite
+
+        types = list(types)
+        marks = ", ".join("?" * len(types))
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute(
+                f"SELECT {EVENT_COLS} FROM baby_events WHERE event_type IN ({marks})",
+                types)
+            return [_clean_row(dict(r)) for r in await cur.fetchall()]
+
     async def history(self, since: int = 0) -> list[dict]:
         """All events ASC for MQTT replay: {id, ts(epoch s), event_type,
         event_subtype, note}. `since` (unix seconds) filters logged_at > since;
@@ -377,7 +428,7 @@ class SqliteDatabase:
         async with aiosqlite.connect(self.path) as db:
             db.row_factory = aiosqlite.Row
             cur = await db.execute(
-                "SELECT id, event_type, event_subtype, note, logged_at, value, value_unit, reminder_id "
+                f"SELECT {EVENT_COLS} "
                 "FROM baby_events ORDER BY logged_at ASC"
             )
             rows = await cur.fetchall()
@@ -655,31 +706,41 @@ class SqliteDatabase:
             db.row_factory = aiosqlite.Row
             for table, cols in EXPORT_TABLES.items():
                 collist = ", ".join(cols)
-                cur = await db.execute(f"SELECT {collist} FROM {table} ORDER BY id")
-                tables[table] = [{c: _json_safe(r[c]) for c in cols}
-                                 for r in await cur.fetchall()]
-        return {"app": "hms-baby-tracker", "schema": 1,
+                cur = await db.execute(f"SELECT id, {collist} FROM {table} ORDER BY id")
+                tables[table] = [_export_row(table, cols, r) for r in await cur.fetchall()]
+        return {"app": "hms-baby-tracker", "schema": EXPORT_SCHEMA,
                 "exported_at": _now_iso(), "tables": tables}
 
     async def import_all(self, tables: dict, replace: bool = True) -> dict:
         import aiosqlite
 
-        counts = {}
+        counts, id_map = {}, {}
         async with aiosqlite.connect(self.path) as db:
-            for table, cols in EXPORT_TABLES.items():
+            for table in IMPORT_ORDER:
+                cols = EXPORT_TABLES[table]
                 rows = tables.get(table) or []
                 if replace:
                     await db.execute(f"DELETE FROM {table}")
                 collist = ", ".join(cols)
                 placeholders = ", ".join("?" * len(cols))
                 for r in rows:
-                    await db.execute(
-                        f"INSERT INTO {table} ({collist}) VALUES ({placeholders})",
-                        [r.get(c) for c in cols],
-                    )
+                    vals = [r.get(c) for c in cols]
+                    if table == "baby_events":
+                        vals[cols.index("reminder_id")] = _remap_reminder(r, id_map)
+                    cur = await db.execute(
+                        f"INSERT INTO {table} ({collist}) VALUES ({placeholders})", vals)
+                    if table == "baby_reminders" and r.get("_id") is not None:
+                        id_map[int(r["_id"])] = cur.lastrowid
                 counts[table] = len(rows)
             await db.commit()
         return counts
+
+
+def _export_row(table: str, cols, r) -> dict:
+    d = {c: _json_safe(r[c]) for c in cols}
+    if table == "baby_reminders":
+        d["_id"] = int(r["id"])  # lets a restore remap baby_events.reminder_id
+    return d
 
 
 def _reminder_values(data: dict) -> dict:
@@ -737,7 +798,9 @@ CREATE TABLE IF NOT EXISTS baby_events (
     value         real,
     value_unit    text,
     -- See the SQLite schema: the series this row was logged from (SDD-008).
-    reminder_id   bigint
+    reminder_id   bigint,
+    side          text,
+    duration_min  real
 );
 CREATE INDEX IF NOT EXISTS idx_baby_events_logged_at ON baby_events (logged_at DESC);
 CREATE INDEX IF NOT EXISTS idx_baby_events_type ON baby_events (event_type);
@@ -745,6 +808,8 @@ CREATE INDEX IF NOT EXISTS idx_baby_events_type ON baby_events (event_type);
 ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS value real;
 ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS value_unit text;
 ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS reminder_id bigint;
+ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS side text;
+ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS duration_min real;
 
 CREATE TABLE IF NOT EXISTS baby_supplies (
     id                    bigserial PRIMARY KEY,
@@ -856,16 +921,18 @@ class PostgresDatabase:
         value: float | None = None,
         value_unit: str | None = None,
         reminder_id: int | None = None,
+        side: str | None = None,
+        duration_min: float | None = None,
     ) -> int:
         when = _parse(logged_at) if logged_at else dt.datetime.now(dt.timezone.utc)
         pool = await self._get_pool()
         async with pool.acquire() as con:
             row = await con.fetchrow(
                 "INSERT INTO baby_events (event_type, event_subtype, note, logged_at, "
-                "value, value_unit, reminder_id) VALUES ($1, $2, $3, $4, $5, $6, $7) "
-                "RETURNING id",
+                "value, value_unit, reminder_id, side, duration_min) "
+                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
                 event_type, event_subtype or None, note or None, when,
-                value, value_unit or None, reminder_id,
+                value, value_unit or None, reminder_id, side or None, duration_min,
             )
         return int(row["id"])
 
@@ -883,7 +950,7 @@ class PostgresDatabase:
         pool = await self._get_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT id, event_type, event_subtype, note, logged_at, value, value_unit, reminder_id "
+                f"SELECT {EVENT_COLS} "
                 "FROM baby_events ORDER BY logged_at DESC LIMIT $1",
                 limit,
             )
@@ -898,7 +965,7 @@ class PostgresDatabase:
         pool = await self._get_pool()
         async with pool.acquire() as con:
             r = await con.fetchrow(
-                "SELECT id, event_type, event_subtype, note, logged_at, value, value_unit, reminder_id "
+                f"SELECT {EVENT_COLS} "
                 "FROM baby_events WHERE event_type = $1 ORDER BY logged_at DESC LIMIT 1",
                 event_type,
             )
@@ -926,14 +993,15 @@ class PostgresDatabase:
         pool = await self._get_pool()
         async with pool.acquire() as con:
             r = await con.fetchrow(
-                "SELECT id, event_type, event_subtype, note, logged_at, value, value_unit, reminder_id "
+                f"SELECT {EVENT_COLS} "
                 "FROM baby_events WHERE id = $1",
                 int(event_id),
             )
         return self._row_to_dict(r) if r else None
 
     async def update_event(self, event_id: int, logged_at=_UNSET, note=_UNSET,
-                           event_subtype=_UNSET) -> dict | None:
+                           event_subtype=_UNSET, side=_UNSET, duration_min=_UNSET,
+                           value=_UNSET, value_unit=_UNSET) -> dict | None:
         """Partial update; fields left as _UNSET are untouched. Returns the row."""
         sets, vals = [], []
         if logged_at is not _UNSET:
@@ -942,6 +1010,10 @@ class PostgresDatabase:
             vals.append(note or None); sets.append(f"note = ${len(vals)}")
         if event_subtype is not _UNSET:
             vals.append(event_subtype or None); sets.append(f"event_subtype = ${len(vals)}")
+        for col, v in (("side", side), ("duration_min", duration_min),
+                       ("value", value), ("value_unit", value_unit)):
+            if v is not _UNSET:
+                vals.append(None if v == "" else v); sets.append(f"{col} = ${len(vals)}")
         if sets:
             vals.append(int(event_id))
             sql = f"UPDATE baby_events SET {', '.join(sets)} WHERE id = ${len(vals)}"
@@ -959,6 +1031,15 @@ class PostgresDatabase:
             return int(res.split()[-1]) > 0
         except (ValueError, IndexError):
             return False
+
+    async def events_of_types(self, types) -> list[dict]:
+        types = list(types)
+        pool = await self._get_pool()
+        async with pool.acquire() as con:
+            rows = await con.fetch(
+                f"SELECT {EVENT_COLS} FROM baby_events WHERE event_type = ANY($1::text[])",
+                types)
+        return [self._row_to_dict(r) for r in rows]
 
     async def history(self, since: int = 0) -> list[dict]:
         """All events ASC for MQTT replay, matching the n8n query plus note.
@@ -1209,17 +1290,18 @@ class PostgresDatabase:
         async with pool.acquire() as con:
             for table, cols in EXPORT_TABLES.items():
                 collist = ", ".join(cols)
-                rows = await con.fetch(f"SELECT {collist} FROM {table} ORDER BY id")
-                tables[table] = [{c: _json_safe(r[c]) for c in cols} for r in rows]
-        return {"app": "hms-baby-tracker", "schema": 1,
+                rows = await con.fetch(f"SELECT id, {collist} FROM {table} ORDER BY id")
+                tables[table] = [_export_row(table, cols, r) for r in rows]
+        return {"app": "hms-baby-tracker", "schema": EXPORT_SCHEMA,
                 "exported_at": _now_iso(), "tables": tables}
 
     async def import_all(self, tables: dict, replace: bool = True) -> dict:
         pool = await self._get_pool()
-        counts = {}
+        counts, id_map = {}, {}
         async with pool.acquire() as con:
             async with con.transaction():
-                for table, cols in EXPORT_TABLES.items():
+                for table in IMPORT_ORDER:
+                    cols = EXPORT_TABLES[table]
                     rows = tables.get(table) or []
                     if replace:
                         await con.execute(f"DELETE FROM {table}")
@@ -1228,7 +1310,12 @@ class PostgresDatabase:
                     for r in rows:
                         vals = [_parse(r[c]) if (c in _PG_TS_COLS and r.get(c))
                                 else r.get(c) for c in cols]
-                        await con.execute(
-                            f"INSERT INTO {table} ({collist}) VALUES ({placeholders})", *vals)
+                        if table == "baby_events":
+                            vals[cols.index("reminder_id")] = _remap_reminder(r, id_map)
+                        new_id = await con.fetchval(
+                            f"INSERT INTO {table} ({collist}) VALUES ({placeholders}) "
+                            "RETURNING id", *vals)
+                        if table == "baby_reminders" and r.get("_id") is not None:
+                            id_map[int(r["_id"])] = int(new_id)
                     counts[table] = len(rows)
         return counts

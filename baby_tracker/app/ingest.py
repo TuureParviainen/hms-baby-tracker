@@ -69,6 +69,29 @@ async def resolve_sleep_subtype(db, event_subtype: str | None) -> str:
     return "end" if (latest and latest.get("event_subtype") == "start") else "start"
 
 
+_SIDES = {"l": "L", "left": "L", "r": "R", "right": "R"}
+_PUMP_SUBTYPE = {"L": "left", "R": "right"}
+MAX_DURATION_MIN = 600
+
+
+def norm_side(side) -> str | None:
+    """'L'/'R' from any of l/left/r/right (case-insensitive); None otherwise."""
+    if side is None:
+        return None
+    return _SIDES.get(str(side).strip().lower())
+
+
+def norm_duration(minutes) -> float | None:
+    """Clamp a duration to 0..MAX_DURATION_MIN minutes; None stays None (open)."""
+    if minutes is None or minutes == "":
+        return None
+    try:
+        m = float(minutes)
+    except (TypeError, ValueError):
+        return None
+    return round(min(max(m, 0.0), MAX_DURATION_MIN), 1)
+
+
 def _parse(iso: str) -> dt.datetime:
     d = dt.datetime.fromisoformat(iso.replace("Z", "+00:00"))
     if d.tzinfo is None:
@@ -79,7 +102,9 @@ def _parse(iso: str) -> dt.datetime:
 async def create_event(db, cfg, event_type: str, event_subtype: str | None = None,
                         note: str | None = None, logged_at: str | None = None,
                         value: float | None = None, value_unit: str | None = None,
-                        reminder_id: int | None = None) -> dict:
+                        reminder_id: int | None = None,
+                        side: str | None = None,
+                        duration_min: float | None = None) -> dict:
     """Persist an event; return the stored row + formatted title/message.
 
     `logged_at` (ISO8601) backfills a missed event at a past time; omit it for
@@ -91,6 +116,14 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
     """
     if event_type == "sleep":
         event_subtype = await resolve_sleep_subtype(db, event_subtype)
+    side = norm_side(side)
+    duration_min = norm_duration(duration_min)
+    if event_type == "pump":
+        # Pump side lives in event_subtype (left/right) for every existing
+        # consumer (sensors, reminders, remote); `side` mirrors it.
+        side = side or norm_side(event_subtype)
+        if side:
+            event_subtype = _PUMP_SUBTYPE[side]
 
     when = _parse(logged_at) if logged_at else dt.datetime.now(dt.timezone.utc)
     logged_at = when.isoformat()
@@ -99,7 +132,7 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
                                   getattr(cfg, "time_format", "12h"))
 
     row_id = await db.insert_event(event_type, event_subtype, note, logged_at,
-                                   value, value_unit, reminder_id)
+                                   value, value_unit, reminder_id, side, duration_min)
     return {
         "id": row_id,
         "event_type": event_type,
@@ -109,6 +142,8 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
         "value": value,
         "value_unit": value_unit,
         "reminder_id": reminder_id,
+        "side": side,
+        "duration_min": duration_min,
         "title": title,
         "message": message,
     }

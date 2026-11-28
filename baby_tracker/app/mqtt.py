@@ -114,12 +114,13 @@ class MqttBridge:
     def enabled(self) -> bool:
         # Run whenever a broker host is known — from the add-on Configuration
         # (external broker like EMQX) or auto-discovered Mosquitto. The host is
-        # the single source of truth; don't gate on a separate enabled flag.
-        return bool(self.cfg.mqtt_host)
+        # the source of truth, but MQTT_ENABLED=0 is an explicit kill switch
+        # (e.g. a second test install that must not touch the live HA entities).
+        return bool(getattr(self.cfg, "mqtt_enabled", True)) and bool(self.cfg.mqtt_host)
 
     async def run(self) -> None:
         if not self.enabled:
-            log.info("MQTT disabled (no host); skipping bridge")
+            log.info("MQTT disabled (no host, or MQTT_ENABLED=0); skipping bridge")
             return
         while True:
             try:
