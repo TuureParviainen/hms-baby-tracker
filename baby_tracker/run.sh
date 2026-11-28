@@ -14,6 +14,10 @@
 
 set -e
 
+# Test instance: the Dockerfile ENV does not reach this s6 script under HAOS,
+# so force the MQTT kill switch here (python inherits it via exec below).
+export MQTT_ENABLED=0
+
 # Whether the Supervisor injected our API token (needed for MQTT auto-discovery
 # below and for phone notifications via the core notify proxy). Never print the
 # token itself. Accept the legacy HASSIO_TOKEN name too (some Supervisor

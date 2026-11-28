@@ -4,7 +4,7 @@
 # Option defaults mirror the production install (2026-11-28); the AI summary
 # stays off here because it needs the API key (add it in the test app if wanted).
 name: Baby Tracker (Test)
-version: "2026.5.4-t3"
+version: "2026.5.4-t4"
 slug: baby_tracker_test
 description: Track feeds, diapers, sleep, pumping and more — with an Ingress web UI, an ESP32 button remote over MQTT, and native Home Assistant entities.
 url: https://github.com/hms-homelab/hms-baby-tracker
