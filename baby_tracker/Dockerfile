@@ -6,6 +6,9 @@ FROM ${BUILD_FROM}
 
 WORKDIR /app
 
+# Test instance: the MQTT bridge stays off (see run.sh / app/mqtt.py).
+ENV MQTT_ENABLED=0
+
 # Install Python dependencies first for better layer caching.
 COPY requirements.txt /app/requirements.txt
 RUN pip3 install --no-cache-dir -r /app/requirements.txt

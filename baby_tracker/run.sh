@@ -29,7 +29,23 @@ else
     echo "[baby-tracker] no supervisor token found, phone notifications via HA are disabled (everything else works as normal)"
 fi
 
-if [ -n "${SUPERVISOR_TOKEN:-}" ] && bashio::services.available "mqtt" 2>/dev/null; then
+# Test instance: never write to an external (e.g. production Postgres) database.
+DB_URL_OPT="$(python3 -c 'import json;print(json.load(open("/data/options.json")).get("database_url") or "")' 2>/dev/null || true)"
+if [ -n "${DB_URL_OPT}${DATABASE_URL:-}" ]; then
+    echo "[baby-tracker] TEST INSTANCE: database_url is set - refusing to start (this copy must use its own SQLite)"
+    exit 1
+fi
+
+# Test instance: seed /data/baby.db once from /share/baby_seed.db (a copy of the
+# production database extracted from an HA backup), only when no DB exists yet.
+if [ ! -f /data/baby.db ] && [ -f /share/baby_seed.db ]; then
+    cp /share/baby_seed.db /data/baby.db
+    echo "[baby-tracker] seeded /data/baby.db from /share/baby_seed.db"
+fi
+
+if [ "${MQTT_ENABLED:-1}" = "0" ]; then
+    echo "[baby-tracker] MQTT: disabled by MQTT_ENABLED=0 (test instance) - bridge off"
+elif [ -n "${SUPERVISOR_TOKEN:-}" ] && bashio::services.available "mqtt" 2>/dev/null; then
     # PRIMARY: broker supplied by the Supervisor (Mosquitto add-on, etc.)
     export MQTT_HOST="$(bashio::services mqtt 'host' 2>/dev/null)"
     export MQTT_PORT="$(bashio::services mqtt 'port' 2>/dev/null)"
