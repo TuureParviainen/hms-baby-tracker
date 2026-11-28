@@ -245,10 +245,16 @@
             <button type="button" class="seg-btn" data-view="day" data-i18n="stats.day">Day</button>
             <button type="button" class="seg-btn" data-view="week" data-i18n="stats.week">Week</button>
             <button type="button" class="seg-btn" data-view="month" data-i18n="stats.month">Month</button>
+            <button type="button" class="seg-btn" data-view="custom" data-i18n="stats.custom">Custom</button>
+          </div>
+          <div class="st-custom" id="st-custom" hidden>
+            <label><span data-i18n="stats.from">From</span> <input type="date" id="st-from" /></label>
+            <label><span data-i18n="stats.to">To</span> <input type="date" id="st-to" /></label>
           </div>
           <div class="st-nav">
             <button type="button" class="st-arrow" id="st-prev" data-i18n-aria="stats.prev" aria-label="Earlier">‹</button>
-            <div class="st-range" id="st-range"></div>
+            <label class="st-range"><span id="st-range"></span>
+              <input type="date" id="st-date" data-i18n-aria="stats.jumpTo" aria-label="Go to date" /></label>
             <button type="button" class="st-arrow" id="st-next" data-i18n-aria="stats.next" aria-label="Later">›</button>
           </div>
           <div class="st-kpis" id="st-kpis"></div>
@@ -312,6 +318,7 @@
         <div class="fs-actions">
           <button type="button" class="fs-startnow" id="fs-startnow" data-i18n="feed.startNow">▶ Start now</button>
           <button type="button" class="fs-save" id="fs-save" data-i18n="feed.save">Save</button>
+          <button type="button" class="fs-delete" id="fs-delete" hidden data-i18n="journal.delete">Delete</button>
         </div>
       </div>
     </div>

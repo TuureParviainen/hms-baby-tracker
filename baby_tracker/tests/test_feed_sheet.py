@@ -280,3 +280,11 @@ def test_week_marks_partial_and_empty_days():
     assert [d["has_data"] for d in out["days"]] == [False] * 5 + [True, False]
     assert out["days"][-1]["partial"] and not out["days"][-2]["partial"]
     assert out["avg_days"] == 1 and out["avg"]["feed_min"] == 10
+
+
+def test_stats_custom_range(client):
+    s = client.get("/api/stats?start=2026-11-20&end=2026-11-01").json()   # either order
+    assert s["view"] == "custom" and s["n_days"] == 20
+    assert s["days"][0]["date"] == "2026-11-01" and s["days"][-1]["date"] == "2026-11-20"
+    big = client.get("/api/stats?start=2026-01-01&end=2026-11-20").json()
+    assert big["n_days"] == 92 and big["days"][-1]["date"] == "2026-11-20"

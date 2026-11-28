@@ -315,8 +315,7 @@
   "feed.titleBreast": "Breastfeed",
   "feed.titlePump": "Pump",
   "feed.titleStop": "Finish feed",
-  "feed.titleEdit": "Side & length",
-  "feed.editDetails": "Side & length",
+  "feed.titleEdit": "edit",
   "feed.started": "Started",
   "feed.startAria": "Start time",
   "feed.duration": "Duration",
@@ -375,5 +374,9 @@
   "stats.now": "now",
   "stats.noSide": "no side",
   "stats.noLength": "no length",
-  "stats.srSummary": "{feeds} feeds, fed {fed}, slept {sleep}."
+  "stats.srSummary": "{feeds} feeds, fed {fed}, slept {sleep}.",
+  "stats.custom": "Custom",
+  "stats.from": "From",
+  "stats.to": "To",
+  "stats.jumpTo": "Go to date"
 }

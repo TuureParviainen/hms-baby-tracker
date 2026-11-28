@@ -504,13 +504,22 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return analytics.last_feeds(await db.events_of_types(("feed", "pump")))
 
     @app.get("/api/stats")
-    async def get_stats(view: str = "day", date: str | None = None, start_hour: int = 6):
+    async def get_stats(view: str = "day", date: str | None = None, start_hour: int = 6,
+                        start: str | None = None, end: str | None = None):
         tz = ZoneInfo(cfg.timezone)
         try:
             day = dt.date.fromisoformat(date) if date else None
+            first = dt.date.fromisoformat(start) if start else None
+            last = dt.date.fromisoformat(end) if end else None
         except ValueError:
-            return JSONResponse({"ok": False, "error": "date must be YYYY-MM-DD"},
+            return JSONResponse({"ok": False, "error": "dates must be YYYY-MM-DD"},
                                 status_code=400)
+        if first and last:
+            # Custom window: [start, end] inclusive, either order, max 92 days.
+            first, last = min(first, last), max(first, last)
+            rows = await db.events_of_types(analytics.TYPES)
+            return analytics.build(rows, cfg.timezone, "custom", last, start_hour,
+                                   n_days=(last - first).days + 1)
         if day is None:
             # "Today" in day-bucket terms: before start_hour it is still yesterday's row.
             local = dt.datetime.now(dt.timezone.utc).astimezone(tz)

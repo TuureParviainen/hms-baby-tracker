@@ -315,8 +315,7 @@
   "feed.titleBreast": "Borstvoeding",
   "feed.titlePump": "Kolven",
   "feed.titleStop": "Voeding afronden",
-  "feed.titleEdit": "Kant en duur",
-  "feed.editDetails": "Kant en duur",
+  "feed.titleEdit": "bewerken",
   "feed.started": "Begonnen",
   "feed.startAria": "Begintijd",
   "feed.duration": "Duur",
@@ -375,5 +374,9 @@
   "stats.now": "nu",
   "stats.noSide": "geen kant",
   "stats.noLength": "geen duur",
-  "stats.srSummary": "{feeds} voedingen, {fed} gevoed, {sleep} geslapen."
+  "stats.srSummary": "{feeds} voedingen, {fed} gevoed, {sleep} geslapen.",
+  "stats.custom": "Aangepast",
+  "stats.from": "Van",
+  "stats.to": "Tot",
+  "stats.jumpTo": "Ga naar datum"
 }

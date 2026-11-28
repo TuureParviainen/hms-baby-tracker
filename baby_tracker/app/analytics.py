@@ -66,12 +66,19 @@ def _overlap_min(s: dt.datetime, e: dt.datetime, a: dt.datetime, b: dt.datetime)
     return max(0.0, (hi - lo).total_seconds() / 60)
 
 
+MAX_DAYS = 92
+
+
 def build(rows: list[dict], tz_name: str, view: str, date: dt.date,
-          start_hour: int = 6, now: dt.datetime | None = None) -> dict:
-    """The /api/stats payload: per-day buckets, drawable intervals and points."""
+          start_hour: int = 6, now: dt.datetime | None = None,
+          n_days: int | None = None) -> dict:
+    """The /api/stats payload: per-day buckets, drawable intervals and points.
+
+    `date` is the LAST day shown; `n_days` (custom range) overrides the view's
+    length and is capped at MAX_DAYS."""
     tz = ZoneInfo(tz_name)
     now = (now or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc)
-    n_days = VIEWS.get(view, 1)
+    n_days = max(1, min(MAX_DAYS, int(n_days))) if n_days else VIEWS.get(view, 1)
     start_hour = max(0, min(23, int(start_hour)))
     dates = [date - dt.timedelta(days=n_days - 1 - i) for i in range(n_days)]
     bounds = [day_bounds(d, tz, start_hour) for d in dates]
@@ -195,7 +202,8 @@ def build(rows: list[dict], tz_name: str, view: str, date: dt.date,
                 "start_ms": _ms(it["start"]),
                 "end_ms": _ms(it["end"]) if it["end"] is not None else None}
 
-    return {"view": view if view in VIEWS else "day", "date": date.isoformat(),
+    return {"view": view if (view in VIEWS or view == "custom") else "day",
+            "date": date.isoformat(), "start": dates[0].isoformat(), "n_days": n_days,
             "tz": tz_name, "start_hour": start_hour, "now_ms": _ms(now),
             "days": days, "avg": avg, "avg_days": len(full),
             "intervals": [ser(i) for i in sorted(intervals, key=lambda i: i["start"])],

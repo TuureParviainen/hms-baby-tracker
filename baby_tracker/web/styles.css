@@ -1215,3 +1215,21 @@ body.fs-open { overflow: hidden; }
 .st-backfill ul { margin: 6px 0 10px; padding-left: 18px; }
 .st-backfill li.flag { color: #E8C66B; }
 .st-backfill .btn-save { min-height: 44px; }
+
+.fs-delete {
+  min-height: 44px; border: none; background: none; color: #E89B8B; font: 700 14px var(--ui); cursor: pointer;
+}
+.fs-delete[hidden] { display: none; }
+.st-views { display: grid; grid-template-columns: repeat(4, 1fr); }
+.st-range { position: relative; cursor: pointer; }
+.st-range input[type="date"] {
+  position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; color-scheme: dark;
+}
+.st-range span::after { content: " ▾"; color: var(--faint); font-size: 12px; }
+.st-custom { display: flex; gap: 8px; margin-bottom: 10px; }
+.st-custom[hidden] { display: none; }
+.st-custom label { flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); }
+.st-custom input {
+  border: 1px solid var(--line-2); border-radius: 10px; padding: 9px 8px; background: #0F0E14;
+  color: var(--ink); color-scheme: dark; font-size: 14px;
+}

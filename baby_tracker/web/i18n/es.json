@@ -315,8 +315,7 @@
   "feed.titleBreast": "Pecho",
   "feed.titlePump": "Extracción",
   "feed.titleStop": "Terminar toma",
-  "feed.titleEdit": "Lado y duración",
-  "feed.editDetails": "Lado y duración",
+  "feed.titleEdit": "editar",
   "feed.started": "Empezó",
   "feed.startAria": "Hora de inicio",
   "feed.duration": "Duración",
@@ -375,5 +374,9 @@
   "stats.now": "ahora",
   "stats.noSide": "sin lado",
   "stats.noLength": "sin duración",
-  "stats.srSummary": "{feeds} tomas, {fed} de toma, {sleep} de sueño."
+  "stats.srSummary": "{feeds} tomas, {fed} de toma, {sleep} de sueño.",
+  "stats.custom": "Personalizado",
+  "stats.from": "Desde",
+  "stats.to": "Hasta",
+  "stats.jumpTo": "Ir a fecha"
 }

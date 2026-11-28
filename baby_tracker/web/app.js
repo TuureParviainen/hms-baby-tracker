@@ -28,8 +28,8 @@
       ["btn.solid", "#c4e8a0", { event_type: "feed", event_subtype: "solid" }, "🍎"],
     ],
     "grp-pump": [
-      ["btn.pumpL", "#d4a0e8", { event_type: "pump", event_subtype: "left" }, "🫙"],
-      ["btn.pumpR", "#d4a0e8", { event_type: "pump", event_subtype: "right" }, "🫙"],
+      ["btn.pumpL", "#d4a0e8", { event_type: "pump", event_subtype: "left" }, "🥛"],
+      ["btn.pumpR", "#d4a0e8", { event_type: "pump", event_subtype: "right" }, "🥛"],
     ],
     "grp-diaper": [
       ["btn.pee", "#f0e68c", { event_type: "diaper", event_subtype: "pee" }, "💧"],
@@ -397,7 +397,7 @@
     var wStr = lastWeight ? fmtMeasure(lastWeight.value, lastWeight.value_unit) : "—";
 
     renderAuxStats([
-      { key: "pumps", icon: "🫙", label: t("stat.pumps"), value: stats.pumps_today, accent: "#B19CD9" },
+      { key: "pumps", icon: "🥛", label: t("stat.pumps"), value: stats.pumps_today, accent: "#B19CD9" },
       { key: "baths", icon: "🛁", label: t("stat.baths"), value: stats.baths_today, accent: "#6FD1D1" },
       { key: "meds", icon: "💊", label: t("stat.meds"), value: stats.medicines_today, accent: "#E06B6B" },
       { key: "tummy", icon: "🤸", label: t("stat.tummy"), value: stats.tummy_times_today, accent: "#5BD6A0" },
@@ -449,9 +449,9 @@
       return "😴 " + t("journal.sleep") + fmtType(sub);
     }
     if (type === "pump") {
-      if (sub === "left") return "🫙 " + t("journal.pumpL");
-      if (sub === "right") return "🫙 " + t("journal.pumpR");
-      return "🫙 " + t("journal.pump") + fmtType(sub);
+      if (sub === "left") return "🥛 " + t("journal.pumpL");
+      if (sub === "right") return "🥛 " + t("journal.pumpR");
+      return "🥛 " + t("journal.pump") + fmtType(sub);
     }
     if (type === "feed") {
       if (sub === "breast") return "🤱 " + t("journal.breastFeed");
@@ -521,6 +521,10 @@
           // opens it (closing any other open editor first).
           var wasOpen = li.classList.contains("open");
           collapseEditors();
+          // Breast feeds and pumps edit in the same sheet they were logged with.
+          var sheetable = window.BTFeed && ((e.event_type === "feed" && e.event_subtype === "breast") ||
+                                            e.event_type === "pump");
+          if (sheetable) { window.BTFeed.openEdit(e); return; }
           if (wasOpen) { refresh(); } else { openEditor(li, e); }
         });
       }
@@ -592,17 +596,7 @@
 
     box.appendChild(time); box.appendChild(note);
     box.appendChild(save); box.appendChild(del);
-    var sheetable = (entry.event_type === "feed" && entry.event_subtype === "breast") || entry.event_type === "pump";
-    if (sheetable && window.BTFeed) {
-      var more = document.createElement("button");
-      more.className = "j-remind-btn";
-      more.textContent = t("feed.editDetails");
-      more.addEventListener("click", function () {
-        editingId = null; li.classList.remove("open"); box.remove();
-        window.BTFeed.openEdit(entry);
-      });
-      box.appendChild(more);
-    }
+
     if (visible("card.reminders")) box.appendChild(remind);
     box.appendChild(cancel);
     li.appendChild(box);

@@ -22,7 +22,7 @@
 
   // Which kinds the charts draw (filter chips). Stored per browser.
   var KINDS = ["breast", "bottle", "pump", "sleep", "diaper"];
-  var KIND_ICON = { breast: "🤱", bottle: "🍼", pump: "🫙", sleep: "😴", diaper: "🧷" };
+  var KIND_ICON = { breast: "🤱", bottle: "🍼", pump: "🥛", sleep: "😴", diaper: "🧷" };
   var KIND_KEY = { breast: "btn.breast", bottle: "btn.bottle", pump: "journal.pump",
                    sleep: "stats.sleep", diaper: "journal.diaper" };
   var shown = (function () {
@@ -39,6 +39,13 @@
   var view = recall("bt_st_view") || "day";
   var startHour = +(recall("bt_st_hour") || 6);
   var anchor = null;      // "YYYY-MM-DD" of the last day shown; null = today
+  // Custom window (view "custom"): inclusive from/to dates, max 92 days.
+  var custom = { from: recall("bt_st_from"), to: recall("bt_st_to") };
+  function nDays() { return data ? data.days.length : (STEP[view] || 7); }
+  function dayDiff(a, b) {
+    var pa = a.split("-"), pb = b.split("-");
+    return Math.round((Date.UTC(+pb[0], +pb[1] - 1, +pb[2]) - Date.UTC(+pa[0], +pa[1] - 1, +pa[2])) / 86400000);
+  }
   var data = null;
   var marks = [];
   var loading = false;
@@ -94,7 +101,16 @@
   function load() {
     if (loading || !BT()) return;
     loading = true;
-    var q = "api/stats?view=" + view + "&start_hour=" + startHour + (anchor ? "&date=" + anchor : "");
+    var q = "api/stats?view=" + view + "&start_hour=" + startHour;
+    if (view === "custom") {
+      if (!custom.from || !custom.to) {
+        var end = todayIso || new Date().toISOString().slice(0, 10);
+        custom.to = end; custom.from = addDays(end, -13);
+      }
+      q += "&start=" + custom.from + "&end=" + custom.to;
+    } else if (anchor) {
+      q += "&date=" + anchor;
+    }
     BT().apiGet(q).then(function (d) {
       data = d;
       if (!anchor) data._today = d.date;
@@ -109,7 +125,11 @@
   // --- render -----------------------------------------------------------------
   function render() {
     if (!data) return;
-    if (!anchor) todayIso = data.date;
+    if (!anchor && view !== "custom") todayIso = data.date;
+    $("st-custom").hidden = view !== "custom";
+    if (view === "custom") { $("st-from").value = custom.from; $("st-to").value = custom.to; }
+    $("st-date").value = data.date;
+    if (todayIso) { $("st-date").max = todayIso; $("st-from").max = todayIso; $("st-to").max = todayIso; }
     var segs = document.querySelectorAll(".st-views .seg-btn");
     for (var i = 0; i < segs.length; i++) {
       var on = segs[i].getAttribute("data-view") === view;
@@ -119,7 +139,8 @@
     var days = data.days;
     $("st-range").textContent = days.length === 1 ? fmtDay(days[0].date, true)
       : fmtDay(days[0].date, true) + " – " + fmtDay(days[days.length - 1].date, true);
-    $("st-next").disabled = !anchor || (todayIso && anchor >= todayIso);
+    $("st-next").disabled = view === "custom" ? !!(todayIso && custom.to >= todayIso)
+      : (!anchor || (todayIso && anchor >= todayIso));
     $("st-start-hour").value = String(startHour);
     renderKpis();
     renderFilters();
@@ -182,15 +203,16 @@
     marks = [];
     var days = data.days;
     var W = 360, LBL = view === "day" ? 4 : 44, X0 = LBL, X1 = W - 4, AX = 16;
-    var rowH = view === "day" ? 64 : view === "week" ? 26 : 12;
-    var gap = view === "month" ? 2 : 4;
+    var few = days.length <= 10;   // week-like: roomy rows, every day labelled
+    var rowH = view === "day" ? 64 : few ? 26 : days.length <= 45 ? 12 : 7;
+    var gap = few ? 4 : days.length <= 45 ? 2 : 1;
     var H = AX + days.length * (rowH + gap);
     var svg = el("svg", { viewBox: "0 0 " + W + " " + H, class: "st-svg", role: "img" });
     el("title", {}, svg).textContent = t("stats.patternTitle");
     hatch(svg, "st-h-untag", C.untagged);
     hatch(svg, "st-h-nodata", "#2A2733");
     // Hour axis
-    var stepH = view === "month" ? 6 : 3;
+    var stepH = few ? 3 : 6;
     for (var h = 0; h <= 24; h += stepH) {
       var x = X0 + (X1 - X0) * h / 24;
       el("line", { x1: x, x2: x, y1: AX - 3, y2: H, stroke: C.grid, "stroke-width": 1 }, svg);
@@ -203,7 +225,7 @@
       var y = AX + i * (rowH + gap);
       var span = d.end_ms - d.start_ms;
       var X = function (ms) { return X0 + (X1 - X0) * (ms - d.start_ms) / span; };
-      if (LBL > 10 && (view === "week" || i % 7 === (days.length - 1) % 7)) {
+      if (LBL > 10 && (few || i % 7 === (days.length - 1) % 7)) {
         var lt = el("text", { x: 0, y: y + Math.min(rowH, 14) - 3, fill: C.text, "font-size": 9 }, svg);
         lt.textContent = fmtDay(d.date, false);
       }
@@ -398,7 +420,7 @@
     var range = it.end_ms ? s + "–" + (it.open ? t("stats.now") : fmtClock(it.end_ms)) : s;
     var len = it.end_ms ? fmtMin((it.end_ms - it.start_ms) / 60000) : "";
     if (it.type === "sleep") txt = "😴 " + t("stats.sleep") + " " + range + " · " + len;
-    else if (it.type === "pump") txt = "🫙 " + t("journal.pump") + " " + range + (sideWord(it.side) ? " · " + sideWord(it.side) : "") +
+    else if (it.type === "pump") txt = "🥛 " + t("journal.pump") + " " + range + (sideWord(it.side) ? " · " + sideWord(it.side) : "") +
       (len ? " · " + len : "") + (it.ml ? " · " + Math.round(it.ml) + " ml" : "");
     else if (it.type === "feed" && it.sub === "breast")
       txt = "🤱 " + range + " · " + (it.side ? sideWord(it.side) : t("stats.noSide")) +
@@ -455,10 +477,11 @@
             marks.push({ type: "_bar", label: fmtDay(d.date, true) + " · " + spec[1] + ": " + spec[3](v) +
                          (d.partial ? " (" + t("stats.soFar") + ")" : "") });
           }
-          if (view === "week" || i % 7 === (days.length - 1) % 7) {
+          var fewBars = days.length <= 10;
+          if (fewBars || i % 7 === (days.length - 1) % 7) {
             var lt = el("text", { x: X0 + i * bw + bw / 2, y: H - 3, fill: C.text, "font-size": 8,
                                   "text-anchor": "middle" }, svg);
-            lt.textContent = view === "week" ? fmtDay(d.date, false).split(" ")[0] : d.date.slice(8);
+            lt.textContent = fewBars ? fmtDay(d.date, false).split(" ")[0] : d.date.slice(8);
           }
         });
         if (avg) {
@@ -529,9 +552,11 @@
       })(segs[i]);
     }
     $("st-prev").addEventListener("click", function () {
+      if (view === "custom") { shiftCustom(-nDays()); return; }
       anchor = addDays(anchor || todayIso || data.date, -STEP[view]); load();
     });
     $("st-next").addEventListener("click", function () {
+      if (view === "custom") { shiftCustom(nDays()); return; }
       if (!anchor) return;
       var n = addDays(anchor, STEP[view]);
       anchor = (todayIso && n >= todayIso) ? null : n;
@@ -541,6 +566,34 @@
       startHour = +$("st-start-hour").value; store("bt_st_hour", startHour); anchor = null; load();
     });
     $("st-backfill").addEventListener("click", function () { backfill(false); });
+    // Jump to a date: it becomes the last day shown (custom keeps its length).
+    $("st-date").addEventListener("change", function () {
+      var v = $("st-date").value;
+      if (!v) return;
+      if (todayIso && v > todayIso) v = todayIso;
+      if (view === "custom") { shiftCustom(dayDiff(custom.to, v)); return; }
+      anchor = (todayIso && v >= todayIso) ? null : v;
+      load();
+    });
+    ["st-from", "st-to"].forEach(function (id) {
+      $(id).addEventListener("change", function () {
+        var f = $("st-from").value, to = $("st-to").value;
+        if (!f || !to) return;
+        if (f > to) { var x = f; f = to; to = x; }
+        if (dayDiff(f, to) > 91) f = addDays(to, -91);
+        setCustom(f, to);
+      });
+    });
+  }
+  function setCustom(f, to) {
+    custom.from = f; custom.to = to;
+    store("bt_st_from", f); store("bt_st_to", to);
+    load();
+  }
+  function shiftCustom(n) {
+    var to = addDays(custom.to, n);
+    if (todayIso && to > todayIso) { n -= dayDiff(todayIso, to); to = todayIso; }
+    setCustom(addDays(custom.from, n), to);
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);

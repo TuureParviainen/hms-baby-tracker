@@ -16,9 +16,9 @@
 (function () {
   "use strict";
 
-  var DUR_STEPS = [-1, -5, -10, 1, 5, 10];   // two rows, aligned by magnitude
+  var DUR_STEPS = [-10, -5, -1, 1, 5, 10];   // minus row, value, plus row
   var SHIFT_STEPS = [-60, -10, -1, 1, 10, 60];  // start-time nudges (minutes)
-  var ML_STEPS = [-10, -30, 10, 30];
+  var ML_STEPS = [-30, -10, 10, 30];
   var MAX_MIN = 90, WARN_MIN = 60;
   var SIDE_MEMORY_H = 6;    // older than this: don't guess the side
   var TOAST_MS = 6000;
@@ -45,8 +45,9 @@
   }
   function mmss(ms) {
     var s = Math.max(0, Math.floor(ms / 1000));
-    var m = Math.floor(s / 60);
-    return (m < 10 ? "0" : "") + m + ":" + ((s % 60) < 10 ? "0" : "") + (s % 60);
+    var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+    var mm = (m < 10 ? "0" : "") + m + ":" + (sec < 10 ? "0" : "") + sec;
+    return h ? h + ":" + mm : mm;
   }
   function sideWord(s) { return s === "L" ? t("feed.sideL") : t("feed.sideR"); }
   function roundMin(ms) { return Math.round(ms / 60000) * 60000; }
@@ -112,8 +113,8 @@
     resetDiscard();
     var isPump = st.kind === "pump";
     $("fs-title").textContent = st.mode === "stop" ? t("feed.titleStop")
-      : st.mode === "edit" ? t("feed.titleEdit")
-      : isPump ? t("feed.titlePump") : t("feed.titleBreast");
+      : (isPump ? t("feed.titlePump") : t("feed.titleBreast")) +
+        (st.mode === "edit" ? " · " + t("feed.titleEdit") : "");
     st.durInp = buildStepper($("fs-dur"), DUR_STEPS, t("unit.min"),
       function (d) { st.dur = clampDur(st.dur + d); setDirty(); render(); },
       function (v) { st.dur = clampDur(v || 0); setDirty(); render(); });
@@ -126,6 +127,7 @@
     $("fs-hint").hidden = !st.hint;
     $("fs-note").value = st.note || "";
     $("fs-startnow").hidden = !(st.kind === "breast" && st.mode === "new");
+    $("fs-delete").hidden = st.mode === "new";
     $("toast").hidden = true;   // never cover the sheet's Save button
     $("fs-backdrop").hidden = false;
     document.body.classList.add("fs-open");
@@ -215,6 +217,13 @@
   }
 
   function openEdit(e) {
+    if (e.event_type === "feed" && e.side && (e.duration_min === null || e.duration_min === undefined) &&
+        Date.now() - new Date(e.logged_at).getTime() < 3 * 3600000) {
+      openStop({ id: e.id, side: e.side, logged_at: e.logged_at });
+      st.row = { event_type: "feed", event_subtype: "breast", note: e.note || null,
+                 logged_at: e.logged_at, side: e.side };
+      return;
+    }
     var started = new Date(e.logged_at).getTime();
     var dur = e.duration_min !== null && e.duration_min !== undefined ? clampDur(e.duration_min)
       : (+(recall("bt_dur_" + (e.event_type === "pump" ? "pump" : "breast")) || 15));
@@ -223,6 +232,10 @@
            side: side, dur: dur,
            ml: e.value_unit === "ml" && e.value !== null ? e.value : null,
            startMs: started, hint: null, note: e.note || "",
+           row: { event_type: e.event_type, event_subtype: e.event_subtype, note: e.note || null,
+                  logged_at: e.logged_at, side: e.side || null,
+                  duration_min: e.duration_min === undefined ? null : e.duration_min,
+                  value: e.value === undefined ? null : e.value, value_unit: e.value_unit || null },
            before: { logged_at: e.logged_at, side: e.side || null,
                      duration_min: e.duration_min === undefined ? null : e.duration_min,
                      note: e.note || null, value: e.value === undefined ? null : e.value,
@@ -266,6 +279,19 @@
             function () { return undo(res.event); });
       return BT().refresh();
     }).catch(function (err) { BT().setStatus(t("err.failedLog", { msg: err.message }), true); });
+  }
+
+  function del() {
+    if (!st || st.mode === "new") return;
+    var s = st;
+    close();
+    var snapshot = s.row;
+    BT().apiDelete("api/event/" + s.id).then(function () {
+      toast(t("status.deleted"), snapshot ? function () {
+        return BT().apiPost("api/event", snapshot);
+      } : null);
+      return BT().refresh();
+    }).catch(function (err) { BT().setStatus(t("err.failed", { msg: err.message }), true); });
   }
 
   function startNow() {
@@ -370,6 +396,7 @@
     }
     $("fs-save").addEventListener("click", save);
     $("fs-startnow").addEventListener("click", startNow);
+    $("fs-delete").addEventListener("click", del);
     $("fs-cancel").addEventListener("click", tryClose);
     $("fs-backdrop").addEventListener("click", function (e) {
       if (e.target === $("fs-backdrop")) tryClose();

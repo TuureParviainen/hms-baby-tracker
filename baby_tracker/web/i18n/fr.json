@@ -315,8 +315,7 @@
   "feed.titleBreast": "Tétée",
   "feed.titlePump": "Tire-lait",
   "feed.titleStop": "Terminer la tétée",
-  "feed.titleEdit": "Côté et durée",
-  "feed.editDetails": "Côté et durée",
+  "feed.titleEdit": "modifier",
   "feed.started": "Début",
   "feed.startAria": "Heure de début",
   "feed.duration": "Durée",
@@ -375,5 +374,9 @@
   "stats.now": "maintenant",
   "stats.noSide": "sans côté",
   "stats.noLength": "sans durée",
-  "stats.srSummary": "{feeds} tétées, {fed} de tétée, {sleep} de sommeil."
+  "stats.srSummary": "{feeds} tétées, {fed} de tétée, {sleep} de sommeil.",
+  "stats.custom": "Perso.",
+  "stats.from": "Du",
+  "stats.to": "Au",
+  "stats.jumpTo": "Aller à la date"
 }
