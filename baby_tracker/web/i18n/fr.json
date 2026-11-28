@@ -323,7 +323,6 @@
   "feed.longWarn": "Tétée longue, à vérifier",
   "feed.amount": "Quantité",
   "feed.optional": "facultatif",
-  "feed.minPlaceholder": "min",
   "feed.pickSide": "Choisir un côté",
   "feed.save": "Enregistrer",
   "feed.saveMin": "Enregistrer · {min} min",

@@ -133,7 +133,7 @@
     $("fs-hint").textContent = st.hint || "";
     $("fs-hint").hidden = !st.hint;
     $("fs-note").value = st.note || "";
-    $("fs-startnow").hidden = !(st.kind === "breast" && st.mode === "new");
+    $("fs-startnow").hidden = !(st.kind === "breast" && st.mode === "new" && !st.backfill);
     $("fs-delete").hidden = st.mode === "new";
     $("toast").hidden = true;   // never cover the sheet's Save button
     $("fs-backdrop").hidden = false;
@@ -194,13 +194,15 @@
              text: t("feed.lastHint", { side: sideWord(r.side), ago: BT().fmtAgo(min) }) };
   }
 
-  function openNew(payload, tileEl) {
+  // opts (backfill card): {startMs, note, backfill: true, onSaved}
+  function openNew(payload, tileEl, opts) {
+    opts = opts || {};
     if (tileEl) {
       tileEl.classList.add("pressed");
       setTimeout(function () { tileEl.classList.remove("pressed"); }, 150);
     }
     var kind = payload.event_type === "pump" ? "pump" : "breast";
-    var running = kind === "breast" && last && last.running && last.running[0];
+    var running = !opts.backfill && kind === "breast" && last && last.running && last.running[0];
     if (running) { openStop(running); return; }
     var h = lastHint(kind);
     var side = null;
@@ -213,8 +215,10 @@
       var lm = recall("bt_ml_pump");
       ml = lm !== null && lm !== "" ? +lm : (last && last.pump && last.pump.ml) || null;
     }
-    open({ mode: "new", kind: kind, side: side, dur: dur, ml: ml,
-           startMs: roundMin(Date.now() - dur * 60000), hint: h ? h.text : null, note: "" });
+    var startMs = opts.startMs ? Math.min(Date.now(), opts.startMs) : roundMin(Date.now() - dur * 60000);
+    open({ mode: "new", kind: kind, side: side, dur: dur, ml: ml, startMs: startMs,
+           backfill: !!opts.backfill, onSaved: opts.onSaved || null,
+           hint: h ? h.text : null, note: opts.note || "" });
   }
 
   function openStop(r) {
@@ -281,7 +285,7 @@
     if (s.mode === "new") {
       body.event_type = s.kind === "pump" ? "pump" : "feed";
       body.event_subtype = s.kind === "pump" ? (s.side === "L" ? "left" : "right") : "breast";
-      body.live = true;
+      body.live = !s.backfill;   // a backfilled past feed never arms reminders
       req = BT().apiPost("api/event", body);
       undo = function (row) { return BT().apiDelete("api/event/" + row.id); };
     } else {
@@ -291,6 +295,7 @@
     }
     close();
     req.then(function (res) {
+      if (s.onSaved) s.onSaved();
       toast(t("feed.logged", { what: summaryText(s.kind, s.side, s.dur, s.kind === "pump" ? s.ml : null) }),
             function () { return undo(res.event); });
       return BT().refresh();
@@ -360,44 +365,9 @@
     BT().apiGet("api/feed/last").then(function (d) {
       last = d;
       paintChip();
-      syncManual();
       clearInterval(chipTimer);
       if (d.running && d.running.length) chipTimer = setInterval(paintChip, 1000);
     }).catch(function () {});
-  }
-
-  // --- manual (backfill) card: side + minutes inline --------------------------
-  var manualSide = null;
-  function syncManual() {
-    var p = BT() && BT().manualType();
-    var kind = p && ((p.event_type === "feed" && p.event_subtype === "breast") ? "breast"
-      : p.event_type === "pump" ? "pump" : null);
-    var row = $("manual-feed");
-    if (!row) return;
-    row.hidden = !kind;
-    $("manual-ml").hidden = kind !== "pump";
-    if (kind === "pump") manualSide = p.event_subtype === "right" ? "R" : "L";
-    var b = row.querySelectorAll(".seg-btn");
-    for (var i = 0; i < b.length; i++) {
-      var on = b[i].getAttribute("data-side") === manualSide;
-      b[i].setAttribute("aria-pressed", on ? "true" : "false");
-      b[i].classList.toggle("on", on);
-    }
-  }
-  function manualExtras(payload) {
-    var row = $("manual-feed");
-    if (!row || row.hidden) return {};
-    var out = {};
-    if (manualSide) out.side = manualSide;
-    var m = $("manual-min").value;
-    if (m !== "") out.duration_min = Math.max(0, +m);
-    if (payload.event_type === "pump" && $("manual-ml").value !== "") {
-      out.value = Math.max(0, +$("manual-ml").value); out.value_unit = "ml";
-    }
-    $("manual-min").value = ""; $("manual-ml").value = "";
-    if (payload.event_type !== "pump") manualSide = null;
-    setTimeout(syncManual, 0);
-    return out;
   }
 
   // --- wiring -------------------------------------------------------------------
@@ -440,15 +410,6 @@
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); lastEl.focus(); }
       else if (!e.shiftKey && document.activeElement === lastEl) { e.preventDefault(); first.focus(); }
     });
-    var mt = $("manual-type");
-    if (mt) mt.addEventListener("change", function () { manualSide = null; syncManual(); });
-    var segs = document.querySelectorAll("#manual-feed .seg-btn");
-    for (var j = 0; j < segs.length; j++) {
-      (function (b) {
-        b.addEventListener("click", function () { manualSide = b.getAttribute("data-side"); syncManual(); });
-      })(segs[j]);
-    }
-    setTimeout(syncManual, 0);
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);
@@ -456,6 +417,5 @@
 
   window.BTFeed = {
     openNew: openNew, openEdit: openEdit, onRefresh: onRefresh,
-    manualExtras: manualExtras, syncManual: syncManual,
   };
 })();

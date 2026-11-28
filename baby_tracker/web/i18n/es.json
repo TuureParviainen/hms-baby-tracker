@@ -323,7 +323,6 @@
   "feed.longWarn": "Toma larga, revísala",
   "feed.amount": "Cantidad",
   "feed.optional": "opcional",
-  "feed.minPlaceholder": "min",
   "feed.pickSide": "Elige un lado",
   "feed.save": "Guardar",
   "feed.saveMin": "Guardar · {min} min",
