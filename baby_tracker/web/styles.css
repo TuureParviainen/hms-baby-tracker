@@ -1244,3 +1244,4 @@ body.fs-open { overflow: hidden; }
   margin-bottom: calc(-16px - env(safe-area-inset-bottom));
 }
 .st-views .seg-btn { font-size: 13px; padding: 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-sides[hidden] { display: none; }

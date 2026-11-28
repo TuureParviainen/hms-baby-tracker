@@ -105,7 +105,8 @@ def build(rows: list[dict], tz_name: str, view: str, date: dt.date,
             continue
         dur = r.get("duration_min")
         ml = r.get("value") if (r.get("value_unit") or "").lower() == "ml" else None
-        if (et == "feed" and sub == "breast") or et == "pump":
+        timed_bottle = et == "feed" and sub == "bottle" and dur is not None
+        if (et == "feed" and sub == "breast") or et == "pump" or timed_bottle:
             if dur is not None:
                 end, is_open = t + dt.timedelta(minutes=float(dur)), False
             elif r.get("running") and et == "feed" and now - t <= OPEN_FEED_MAX:
@@ -118,7 +119,7 @@ def build(rows: list[dict], tz_name: str, view: str, date: dt.date,
             item = {"id": r["id"], "type": "feed" if et == "feed" else "pump",
                     "sub": sub, "side": side, "ml": ml, "start": t,
                     "end": end, "open": is_open,
-                    "untagged": et == "feed" and (side is None or (dur is None and not is_open))}
+                    "untagged": sub == "breast" and (side is None or (dur is None and not is_open))}
             if end is not None and end > t:
                 if end > win_a and t < win_b:
                     intervals.append(item)
@@ -218,6 +219,8 @@ def last_feeds(rows: list[dict], now: dt.datetime | None = None) -> dict:
     last_breast = next((r for r in evs if r["event_type"] == "feed"
                         and r.get("event_subtype") == "breast" and r.get("side")), None)
     last_pump = next((r for r in evs if r["event_type"] == "pump"), None)
+    last_bottle = next((r for r in evs if r["event_type"] == "feed"
+                        and r.get("event_subtype") == "bottle"), None)
     running = [r for r in evs if r["event_type"] == "feed" and r.get("event_subtype") == "breast"
                and r.get("running") and r.get("duration_min") is None
                and now - _parse(r["logged_at"]) <= OPEN_FEED_MAX]
@@ -230,5 +233,5 @@ def last_feeds(rows: list[dict], now: dt.datetime | None = None) -> dict:
                 "duration_min": r.get("duration_min"),
                 "ml": r.get("value") if (r.get("value_unit") or "").lower() == "ml" else None}
 
-    return {"breast": slim(last_breast), "pump": slim(last_pump),
+    return {"breast": slim(last_breast), "pump": slim(last_pump), "bottle": slim(last_bottle),
             "running": [slim(r) for r in running], "now_ms": _ms(now)}

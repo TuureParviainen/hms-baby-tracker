@@ -380,5 +380,7 @@
   "feed.endsAtFuture": "Klaar {time} (in de toekomst)",
   "feed.noLength": "Duur niet genoteerd",
   "stats.avgOver_one": "gem./dag over {n} dag",
-  "stats.avgOver_other": "gem./dag over {n} dagen"
+  "stats.avgOver_other": "gem./dag over {n} dagen",
+  "feed.titleBottle": "Fles",
+  "feed.titleEditBottle": "Fles bewerken"
 }

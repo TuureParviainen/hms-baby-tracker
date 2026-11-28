@@ -380,5 +380,7 @@
   "feed.endsAtFuture": "Fin {time} (dans le futur)",
   "feed.noLength": "Durée non notée",
   "stats.avgOver_one": "moy./jour sur {n} jour",
-  "stats.avgOver_other": "moy./jour sur {n} jours"
+  "stats.avgOver_other": "moy./jour sur {n} jours",
+  "feed.titleBottle": "Biberon",
+  "feed.titleEditBottle": "Modifier le biberon"
 }
