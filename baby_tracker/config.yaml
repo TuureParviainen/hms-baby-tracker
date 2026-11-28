@@ -1,8 +1,10 @@
 # TEST INSTANCE (fork branch test-instance): runs next to the production
 # Baby Tracker with its own /data, no MQTT and no Home Assistant API, so it can
 # never touch the live entities, the Baby Remote or phone notifications.
+# Option defaults mirror the production install (2026-11-28); the AI summary
+# stays off here because it needs the API key (add it in the test app if wanted).
 name: Baby Tracker (Test)
-version: "2026.5.4-t2"
+version: "2026.5.4-t3"
 slug: baby_tracker_test
 description: Track feeds, diapers, sleep, pumping and more — with an Ingress web UI, an ESP32 button remote over MQTT, and native Home Assistant entities.
 url: https://github.com/hms-homelab/hms-baby-tracker
@@ -26,26 +28,30 @@ map:
   - share:ro
 options:
   timezone: Europe/Helsinki
-  pump_hours: 2
+  pump_hours: 3
   feed_hours: 3
   default_tab: baby
-  supply_reminder_hour: 9
+  supply_reminder_hour: 0
   checklist_reset_hour: 0
   fever_threshold_c: 38.0
   measurement_system: metric
-  time_format: 24h
-  language: auto
-  hidden_modules: []
+  time_format: 12h
+  language: en
+  hidden_modules:
+    - tab.contractions
+    - tab.supplies
+    - diaper.change
+    - tab.get_ready
   summary_enabled: false
-  summary_provider: hosted
-  summary_hour: 6
-  summary_daily_cap: 2
+  summary_provider: gemini
+  summary_hour: 8
+  summary_daily_cap: 4
   summary_hosted_url: "https://babytracker.shmaestro.com"
   summary_ollama_url: "http://192.168.2.5:11434"
   summary_openai_url: ""
-  summary_model: "gpt-oss:120b-cloud"
+  summary_model: "gemini-3.8-flash"
   summary_api_key: ""
-  summary_prompt: "You are a warm, encouraging newborn-care assistant. From today's anonymized activity, write a 2-3 sentence plain-language recap for a tired parent. Gently note anything that stands out (a longer gap between feeds, fewer diapers than yesterday, a fever) without alarming, diagnosing, or giving medical advice. No names, and do not use em-dashes. Respond with only the recap."
+  summary_prompt: "You are a warm, encouraging newborn-care assistant. From today's anonymized activity, write a 2-5 sentence plain-language recap for a tired parent. Notice any patterns. Gently note anything that stands out (a longer gap between feeds, fewer diapers than yesterday, a fever) without alarming, diagnosing, or giving medical advice. No names, and do not use em-dashes. Respond with only the recap."
   mqtt_host: ""
   mqtt_port: 1883
   mqtt_username: ""
