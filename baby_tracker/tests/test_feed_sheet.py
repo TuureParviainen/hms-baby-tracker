@@ -36,7 +36,7 @@ def test_parse_note_matches(note, side, minutes, flag):
     assert p == {"side": side, "duration_min": float(minutes) if minutes else None, "flag": flag}
 
 
-@pytest.mark.parametrize("note", ["Really fussy", "latched well", "", None, "ok", "rash"])
+@pytest.mark.parametrize("note", ["Really fussy", "latched well", "", None, "ok", "rash", "60ml", "120 ml"])
 def test_parse_note_ignores_prose(note):
     assert feedparse.parse_note(note) is None
 
@@ -111,7 +111,9 @@ def test_duration_clamped(client):
 
 def test_running_feed_then_stop(client):
     ev = client.post("/api/event", json={"event_type": "feed", "event_subtype": "breast",
-                                         "side": "R"}).json()["event"]
+                                         "side": "R", "running": True}).json()["event"]
+    # a side without minutes is NOT running unless started with "Start now"
+    client.post("/api/event", json={"event_type": "feed", "event_subtype": "breast", "side": "L"})
     running = client.get("/api/feed/last").json()["running"]
     assert [r["id"] for r in running] == [ev["id"]]
     client.patch(f"/api/event/{ev['id']}", json={"duration_min": 11})
@@ -121,7 +123,7 @@ def test_running_feed_then_stop(client):
 def test_live_flag_arms_feed_reminder_backfill_does_not(client, monkeypatch):
     from app import scheduler
     armed = []
-    monkeypatch.setattr(scheduler.Reminders, "arm_feed", lambda self, sub: armed.append(sub))
+    monkeypatch.setattr(scheduler.Reminders, "arm_feed", lambda self, sub, anchor=None: armed.append(sub))
     old = dt.datetime.now(UTC) - dt.timedelta(hours=8)
     client.post("/api/event", json={"event_type": "feed", "event_subtype": "breast", "side": "L",
                                     "duration_min": 10, "logged_at": _iso(old), "live": True})
@@ -173,7 +175,7 @@ def test_export_import_remaps_reminder_ids(tmp_path):
                                side="L", duration_min=12)
         data = await src.export_all()
         assert data["schema"] == 2
-        await dst.import_all(data["tables"])
+        await dst.import_all(data["tables"], schema=data["schema"])
         rems = await dst.list_reminders()
         assert [r["title"] for r in rems] == ["B"]
         evs = {e["event_type"]: e for e in await dst.recent(10)}
@@ -288,3 +290,22 @@ def test_stats_custom_range(client):
     assert s["days"][0]["date"] == "2026-11-01" and s["days"][-1]["date"] == "2026-11-20"
     big = client.get("/api/stats?start=2026-01-01&end=2026-11-20").json()
     assert big["n_days"] == 92 and big["days"][-1]["date"] == "2026-11-20"
+
+
+@pytest.mark.parametrize("note,side,minutes", [("R 60ml", "R", None), ("L 120ml", "L", None),
+                                               ("R, 80 ml", "R", None)])
+def test_ml_is_not_minutes(note, side, minutes):
+    p = feedparse.parse_note(note)
+    assert p["side"] == side and p["duration_min"] is None
+
+
+def test_init_normalises_offsets_to_utc(tmp_path):
+    db = Database(str(tmp_path / "o.db"))
+
+    async def run():
+        await db.init()
+        await db.insert_event("feed", "breast", None, "2026-11-01T12:00:00+03:00")
+        await db.init()   # migration pass on restart
+        assert (await db.recent(1))[0]["logged_at"] == "2026-11-01T09:00:00+00:00"
+
+    asyncio.run(run())

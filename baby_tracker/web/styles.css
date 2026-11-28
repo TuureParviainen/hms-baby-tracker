@@ -1233,3 +1233,14 @@ body.fs-open { overflow: hidden; }
   border: 1px solid var(--line-2); border-radius: 10px; padding: 9px 8px; background: #0F0E14;
   color: var(--ink); color-scheme: dark; font-size: 14px;
 }
+
+/* review round 2: >= 44px tap targets, Save always reachable, readable labels */
+.fs-chip, .st-filter, .toast button { min-height: 44px; }
+.st-start select { min-height: 44px; padding: 0 10px; }
+.fs-label { font-size: 11px; color: var(--muted); }
+.fs-actions {
+  position: sticky; bottom: calc(-16px - env(safe-area-inset-bottom)); z-index: 1;
+  background: var(--sheet); padding: 10px 0 calc(6px + env(safe-area-inset-bottom));
+  margin-bottom: calc(-16px - env(safe-area-inset-bottom));
+}
+.st-views .seg-btn { font-size: 13px; padding: 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

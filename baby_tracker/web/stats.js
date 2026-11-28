@@ -14,9 +14,10 @@
 
   var NS = "http://www.w3.org/2000/svg";
   var C = {
-    L: "#5B9BF0", R: "#F0A04B", sleep: "#4A4270", sleepOpen: "#5E548C",
+    L: "#5B9BF0", R: "#F0A04B", sleep: "#6E62A8", sleepOpen: "#6E62A8", open: "#F2EFF7",
+    diaper: "#C8B89A",
     untagged: "#8A8597", bottle: "#5BD6A0", pump: "#D98CE0", now: "#FFB877",
-    grid: "#2E2B38", text: "#9A95A8", feedBar: "#FFB877",
+    grid: "#2E2B38", text: "#9A95A8", feedBar: "#BDB6CC",
   };
   var STEP = { day: 1, week: 7, month: 30 };
 
@@ -48,7 +49,6 @@
   }
   var data = null;
   var marks = [];
-  var loading = false;
 
   function $(id) { return document.getElementById(id); }
   function BT() { return window.BT; }
@@ -87,8 +87,32 @@
   }
   function hourLabel(h) {
     if (!h12()) return (h < 10 ? "0" : "") + h;
-    var s = h % 12 === 0 ? 12 : h % 12;
-    return s + (h < 12 ? "a" : "p");
+    try {
+      return new Intl.DateTimeFormat(loc(), { hour: "numeric", hour12: true, timeZone: "UTC" })
+        .format(new Date(Date.UTC(2026, 0, 1, h))).replace(/\s/g, "");
+    } catch (e) { return String(h % 12 === 0 ? 12 : h % 12); }
+  }
+  function weekday(iso) {
+    var p = iso.split("-");
+    try {
+      return new Intl.DateTimeFormat(loc(), { weekday: "short", timeZone: "UTC" })
+        .format(new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], 12)));
+    } catch (e) { return iso.slice(8); }
+  }
+  function num(v) {
+    try { return new Intl.NumberFormat(loc(), { maximumFractionDigits: 1 }).format(v); }
+    catch (e) { return String(Math.round(v * 10) / 10); }
+  }
+  // Local wall-clock hour (fractional) of an instant in the add-on's timezone,
+  // so the day clock stays right on 23 h / 25 h DST days.
+  var hourFmt = null;
+  function localHour(ms) {
+    try {
+      if (!hourFmt) hourFmt = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit",
+        hour12: false, timeZone: BT().tz() || undefined });
+      var p = hourFmt.format(new Date(ms)).split(":");
+      return (+p[0] % 24) + (+p[1]) / 60;
+    } catch (e) { var dd = new Date(ms); return dd.getHours() + dd.getMinutes() / 60; }
   }
   function addDays(iso, n) {
     var p = iso.split("-");
@@ -98,9 +122,10 @@
   function sideWord(s) { return s === "L" ? t("feed.sideL") : s === "R" ? t("feed.sideR") : ""; }
 
   // --- load -------------------------------------------------------------------
+  var reqSeq = 0;
   function load() {
-    if (loading || !BT()) return;
-    loading = true;
+    if (!BT()) return;
+    var my = ++reqSeq;
     var q = "api/stats?view=" + view + "&start_hour=" + startHour;
     if (view === "custom") {
       if (!custom.from || !custom.to) {
@@ -112,12 +137,14 @@
       q += "&date=" + anchor;
     }
     BT().apiGet(q).then(function (d) {
+      if (my !== reqSeq) return;   // a newer view/date was asked for meanwhile
       data = d;
+      if (d.today) todayIso = d.today;
       if (!anchor) data._today = d.date;
       render();
     }).catch(function (err) {
       BT().setStatus(t("err.failed", { msg: err.message }), true);
-    }).then(function () { loading = false; });
+    });
   }
   var todayIso = null;
   function onRefresh() { if (!anchor) load(); }
@@ -125,7 +152,6 @@
   // --- render -----------------------------------------------------------------
   function render() {
     if (!data) return;
-    if (!anchor && view !== "custom") todayIso = data.date;
     $("st-custom").hidden = view !== "custom";
     if (view === "custom") { $("st-from").value = custom.from; $("st-to").value = custom.to; }
     $("st-date").value = data.date;
@@ -167,25 +193,27 @@
     var single = view === "day";
     var k = single ? data.days[0].kpi : data.avg;
     var note = single ? (data.days[0].partial ? t("stats.soFar") : "") :
-      t("stats.avgOver", { n: data.avg_days });
+      t("stats.avgOver", { n: data.avg_days }, data.avg_days);
     if (!k || (!single && !data.avg_days)) {
       var p = document.createElement("div"); p.className = "st-empty";
       p.textContent = t("stats.noData"); box.appendChild(p); return;
     }
     var lr = (k.L_min || 0) + (k.R_min || 0);
-    tile(box, t("stats.feeds"), String(Math.round(k.feeds * 10) / 10), note);
+    tile(box, t("stats.feeds"), num(k.feeds), note);
     tile(box, t("stats.fedTime"), fmtMin(k.feed_min));
     tile(box, t("stats.leftRight"), lr ? Math.round(100 * k.L_min / lr) + " / " + Math.round(100 * k.R_min / lr) + " %" : "—",
          lr ? fmtMin(k.L_min) + " · " + fmtMin(k.R_min) : "");
     tile(box, t("stats.sleep"), fmtMin(k.sleep_min));
+    var untag = data.days.reduce(function (a, d) { return a + (d.kpi.untagged_feeds || 0); }, 0);
     tile(box, t("stats.longestSleep"), fmtMin(k.longest_sleep_min));
     if (single) {
       tile(box, t("stats.pumps"), String(k.pumps), k.pump_ml ? Math.round(k.pump_ml) + " ml" : "");
       if (k.longest_feed_gap_min !== null) tile(box, t("stats.longestGap"), fmtMin(k.longest_feed_gap_min));
-      if (k.untagged_feeds) tile(box, t("stats.untagged"), String(k.untagged_feeds), t("stats.untaggedHint"), "warn");
+
     } else {
-      tile(box, t("stats.pumps"), String(k.pumps), k.pump_ml ? Math.round(k.pump_ml) + " ml" : "");
+      tile(box, t("stats.pumps"), num(k.pumps), k.pump_ml ? Math.round(k.pump_ml) + " ml" : "");
     }
+    if (untag) tile(box, t("stats.untagged"), String(untag), t("stats.untaggedHint"), "warn");
   }
 
   // --- pattern chart ------------------------------------------------------------
@@ -202,7 +230,7 @@
     box.textContent = "";
     marks = [];
     var days = data.days;
-    var W = 360, LBL = view === "day" ? 4 : 44, X0 = LBL, X1 = W - 4, AX = 16;
+    var W = 360, LBL = view === "day" ? 4 : 50, X0 = LBL, X1 = W - 4, AX = 18;
     var few = days.length <= 10;   // week-like: roomy rows, every day labelled
     var rowH = view === "day" ? 64 : few ? 26 : days.length <= 45 ? 12 : 7;
     var gap = few ? 4 : days.length <= 45 ? 2 : 1;
@@ -217,7 +245,7 @@
       var x = X0 + (X1 - X0) * h / 24;
       el("line", { x1: x, x2: x, y1: AX - 3, y2: H, stroke: C.grid, "stroke-width": 1 }, svg);
       if (h < 24) {
-        var tx = el("text", { x: x + 2, y: 10, fill: C.text, "font-size": 9 }, svg);
+        var tx = el("text", { x: x + 2, y: 11, fill: C.text, "font-size": 11 }, svg);
         tx.textContent = hourLabel((startHour + h) % 24);
       }
     }
@@ -226,8 +254,10 @@
       var span = d.end_ms - d.start_ms;
       var X = function (ms) { return X0 + (X1 - X0) * (ms - d.start_ms) / span; };
       if (LBL > 10 && (few || i % 7 === (days.length - 1) % 7)) {
-        var lt = el("text", { x: 0, y: y + Math.min(rowH, 14) - 3, fill: C.text, "font-size": 9 }, svg);
+        var lt = el("text", { x: 0, y: y + Math.min(rowH, 16) - 3, fill: C.text, "font-size": 10.5 }, svg);
         lt.textContent = fmtDay(d.date, false);
+        lt.setAttribute("data-day", d.date);
+        lt.style.cursor = "pointer";
       }
       if (d.future) return;
       el("rect", { x: X0, y: y, width: X1 - X0, height: rowH, rx: 3,
@@ -240,6 +270,7 @@
         if (c[1] <= c[0]) return;
         var r = el("rect", { x: X(c[0]), y: y, width: Math.max(1, X(c[1]) - X(c[0])), height: rowH,
                              fill: it.open ? C.sleepOpen : C.sleep, rx: 2 }, svg);
+        if (it.open) { r.setAttribute("stroke", C.open); r.setAttribute("stroke-dasharray", "3 2"); }
         addMark(r, it);
       });
       var inner = Math.max(4, Math.round(rowH * 0.55)), iy = y + (rowH - inner) / 2;
@@ -257,7 +288,7 @@
         }
         var fill = it.untagged ? "url(#st-h-untag)" : (C[it.side] || C.untagged);
         var r = el("rect", { x: x0, y: iy, width: w, height: inner, fill: fill, rx: 2 }, svg);
-        if (it.open) { r.setAttribute("stroke", C.now); r.setAttribute("stroke-dasharray", "3 2"); }
+        if (it.open) { r.setAttribute("stroke", C.open); r.setAttribute("stroke-dasharray", "3 2"); }
         addMark(r, it);
         if (w > 14 && inner >= 10 && it.side) {
           var lt2 = el("text", { x: x0 + w / 2, y: iy + inner / 2 + 4, fill: "#14131A", "font-size": 10,
@@ -275,16 +306,25 @@
           addMark(el("circle", { cx: x, cy: y + rowH / 2, r: Math.min(4, rowH / 3), fill: C.bottle }, svg), it);
         } else if (it.type === "pump") {
           diamond(svg, x, y + rowH / 2, Math.min(5, rowH / 3), it);
-        } else if (it.type === "diaper" && view === "day") {
-          addMark(el("rect", { x: x - 1, y: y + rowH - 6, width: 2, height: 6, fill: "#C8B89A" }, svg), it);
+        } else if (it.type === "diaper") {
+          var dh = Math.max(2, Math.round(rowH * 0.25));
+          addMark(el("rect", { x: x - 1, y: y + rowH - dh, width: 2, height: dh, fill: C.diaper }, svg), it);
         }
       });
       if (d.partial && data.now_ms >= d.start_ms && data.now_ms < d.end_ms) {
         var nx = X(data.now_ms);
         el("line", { x1: nx, x2: nx, y1: y - 2, y2: y + rowH + 2, stroke: C.now, "stroke-width": 1.5 }, svg);
       }
+      // Dense rows: marks are too thin to hit, so the whole row opens that day.
+      if (!few) {
+        var hit = el("rect", { x: 0, y: y - gap / 2, width: W, height: rowH + gap, fill: "transparent",
+                               "data-day": d.date }, svg);
+        hit.style.cursor = "pointer";
+      }
     });
     svg.addEventListener("click", function (e) {
+      var day = e.target.getAttribute && e.target.getAttribute("data-day");
+      if (day) { openDay(day); return; }
       var i = e.target.getAttribute && e.target.getAttribute("data-m");
       if (i !== null && i !== undefined && marks[+i]) showMark(marks[+i]);
     });
@@ -323,10 +363,7 @@
     var svg = el("svg", { viewBox: "0 0 " + S + " " + S, class: "st-svg st-clock", role: "img" });
     el("title", {}, svg).textContent = t("stats.patternTitle");
     hatch(svg, "st-h-untag", C.untagged);
-    function ang(ms) {
-      var h = (startHour + (ms - d.start_ms) / 3600000) % 24;
-      return h / 24 * 2 * Math.PI;
-    }
+    function ang(ms) { return localHour(ms) / 24 * 2 * Math.PI; }
     function pt(a, r) { return [cx + r * Math.sin(a), cy - r * Math.cos(a)]; }
     function arc(a0, a1, r0, r1) {
       if (a1 - a0 < 0.012) a1 = a0 + 0.012;
@@ -366,7 +403,7 @@
       else if (it.type === "pump") { r = R.pump; fill = C.pump; }
       else { r = R.feed; fill = it.untagged ? "url(#st-h-untag)" : (C[it.side] || C.untagged); }
       var p = el("path", { d: arc(s[0], s[1], r[0], r[1]), fill: fill }, svg);
-      if (it.open) { p.setAttribute("stroke", C.now); p.setAttribute("stroke-dasharray", "3 2"); }
+      if (it.open) { p.setAttribute("stroke", C.open); p.setAttribute("stroke-dasharray", "3 2"); }
       addMark(p, it);
     });
     data.points.forEach(function (it) {
@@ -387,8 +424,15 @@
       }
     });
     if (d.partial && data.now_ms >= d.start_ms && data.now_ms < d.end_ms) {
+      var fs = seg(data.now_ms, d.end_ms);
+      el("path", { d: arc(fs[0], fs[1], 62, 152), fill: "#0F0E14", opacity: 0.6 }, svg);
       var na = ang(data.now_ms), n1 = pt(na, 60), n2 = pt(na, 152);
       el("line", { x1: n1[0], y1: n1[1], x2: n2[0], y2: n2[1], stroke: C.now, "stroke-width": 1.5 }, svg);
+    }
+    if (startHour !== 0) {   // the seam where this day's window begins/ends
+      var sa = startHour / 24 * 2 * Math.PI, s1 = pt(sa, 60), s2 = pt(sa, 152);
+      el("line", { x1: s1[0], y1: s1[1], x2: s2[0], y2: s2[1], stroke: C.text,
+                   "stroke-width": 1, "stroke-dasharray": "2 3" }, svg);
     }
     var k = d.kpi;
     var c1 = el("text", { x: cx, y: cy - 6, fill: "#F2EFF7", "font-size": 20, "font-weight": 800,
@@ -430,12 +474,20 @@
     $("st-readout").textContent = txt;
   }
 
+  function openDay(iso) {
+    view = "day"; store("bt_st_view", view);
+    anchor = (todayIso && iso >= todayIso) ? null : iso;
+    load();
+  }
+
   function renderLegend() {
     var box = $("st-legend");
     box.textContent = "";
-    [["sleep", t("stats.sleep")], ["L", t("feed.sideL")], ["R", t("feed.sideR")],
-     ["untagged", t("stats.untagged")], ["bottle", t("btn.bottle")], ["pump", t("journal.pump")]]
+    [["sleep", t("stats.sleep"), "sleep"], ["L", t("feed.sideL"), "breast"], ["R", t("feed.sideR"), "breast"],
+     ["untagged", t("stats.untagged"), "breast"], ["bottle", t("btn.bottle"), "bottle"],
+     ["pump", t("journal.pump"), "pump"], ["diaper", t("journal.diaper"), "diaper"]]
       .forEach(function (x) {
+        if (!shown[x[2]]) return;
         var s = document.createElement("span"); s.className = "st-key";
         var sw = document.createElement("i"); sw.className = "st-sw st-sw-" + x[0];
         sw.style.background = x[0] === "untagged"
@@ -459,7 +511,7 @@
         var max = Math.max.apply(null, vals.map(function (v) { return v || 0; }).concat([1]));
         var svg = el("svg", { viewBox: "0 0 " + W + " " + H, class: "st-svg st-bars", role: "img" });
         el("title", {}, svg).textContent = spec[1];
-        var head = el("text", { x: 4, y: 10, fill: C.text, "font-size": 9 }, svg);
+        var head = el("text", { x: 4, y: 11, fill: C.text, "font-size": 11 }, svg);
         var avg = data.avg && data.avg[key];
         head.textContent = spec[1] + (avg !== undefined ? " · " + t("stats.avg") + " " + spec[3](avg) : "");
         var bw = (X1 - X0) / days.length;
@@ -479,9 +531,9 @@
           }
           var fewBars = days.length <= 10;
           if (fewBars || i % 7 === (days.length - 1) % 7) {
-            var lt = el("text", { x: X0 + i * bw + bw / 2, y: H - 3, fill: C.text, "font-size": 8,
+            var lt = el("text", { x: X0 + i * bw + bw / 2, y: H - 2, fill: C.text, "font-size": 10,
                                   "text-anchor": "middle" }, svg);
-            lt.textContent = fewBars ? fmtDay(d.date, false).split(" ")[0] : d.date.slice(8);
+            lt.textContent = fewBars ? weekday(d.date) : d.date.slice(8);
           }
         });
         if (avg) {
@@ -505,24 +557,28 @@
   }
 
   // --- old-note backfill ------------------------------------------------------------
+  var previewIds = [];
   function backfill(apply) {
     var box = $("st-backfill-box");
     box.hidden = false;
     box.textContent = t("stats.backfillLoading");
-    BT().apiPost("api/backfill/notes" + (apply ? "?apply=true" : ""), {}).then(function (r) {
+    BT().apiPost("api/backfill/notes" + (apply ? "?apply=true" : ""),
+                 apply ? { ids: previewIds } : {}).then(function (r) {
       box.textContent = "";
       var p = document.createElement("p");
       p.textContent = apply ? t("stats.backfillDone", { n: r.applied })
         : t("stats.backfillPreview", { n: r.fillable, flagged: r.flagged });
       box.appendChild(p);
       if (!apply) {
+        previewIds = r.candidates.filter(function (c) { return c.fill && Object.keys(c.fill).length; })
+          .map(function (c) { return c.id; });
         var ul = document.createElement("ul");
         r.candidates.slice(0, 12).forEach(function (c) {
           var li = document.createElement("li");
           var fill = [];
           if (c.fill.side) fill.push(sideWord(c.fill.side));
           if (c.fill.duration_min !== undefined) fill.push(c.fill.duration_min + " " + t("unit.min"));
-          li.textContent = "“" + c.note + "” → " + (c.flag ? "⚠ " + c.flag : fill.join(" · "));
+          li.textContent = c.note + " → " + (c.flag ? "⚠ " + c.flag : fill.join(" · "));
           if (c.flag) li.className = "flag";
           ul.appendChild(li);
         });

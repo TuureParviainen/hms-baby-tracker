@@ -121,6 +121,7 @@ def compute(rows: list[dict], timezone: str = "America/New_York",
             # Breast/pump side (L/R) and minutes from the feed sheet.
             "side": r.get("side"),
             "duration_min": r.get("duration_min"),
+            "running": r.get("running"),
         }
         for r in rows[:50]
     ]

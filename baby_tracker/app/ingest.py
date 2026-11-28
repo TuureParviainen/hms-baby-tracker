@@ -104,7 +104,8 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
                         value: float | None = None, value_unit: str | None = None,
                         reminder_id: int | None = None,
                         side: str | None = None,
-                        duration_min: float | None = None) -> dict:
+                        duration_min: float | None = None,
+                        running: bool = False) -> dict:
     """Persist an event; return the stored row + formatted title/message.
 
     `logged_at` (ISO8601) backfills a missed event at a past time; omit it for
@@ -118,6 +119,9 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
         event_subtype = await resolve_sleep_subtype(db, event_subtype)
     side = norm_side(side)
     duration_min = norm_duration(duration_min)
+    # Only a breast feed with a side and no length yet can be "running".
+    running = bool(running and event_type == "feed" and event_subtype == "breast"
+                   and side and duration_min is None)
     if event_type == "pump":
         # Pump side lives in event_subtype (left/right) for every existing
         # consumer (sensors, reminders, remote); `side` mirrors it.
@@ -134,7 +138,8 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
                                   getattr(cfg, "time_format", "12h"))
 
     row_id = await db.insert_event(event_type, event_subtype, note, logged_at,
-                                   value, value_unit, reminder_id, side, duration_min)
+                                   value, value_unit, reminder_id, side, duration_min,
+                                   running)
     return {
         "id": row_id,
         "event_type": event_type,
@@ -146,6 +151,7 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
         "reminder_id": reminder_id,
         "side": side,
         "duration_min": duration_min,
+        "running": 1 if running else None,
         "title": title,
         "message": message,
     }

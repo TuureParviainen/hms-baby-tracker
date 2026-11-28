@@ -15,13 +15,14 @@ import re
 _SIDE_WORDS = {"l": "L", "left": "L", "v": "L", "vasen": "L",
                "r": "R", "right": "R", "o": "R", "oikea": "R"}
 _SIDE = r"(?P<side>left|right|vasen|oikea|l|r|v|o)(?![a-zäö])"
-_MIN = r"(?P<min>\d{1,3})\s*(?:minutes?|minuuttia|mins?|m)?(?![a-zäö])"
+# (?!\d) stops "60ml" backtracking to "6"; an amount in ml is never minutes.
+_MIN = r"(?P<min>\d{1,3})(?!\d)(?!\s*ml)\s*(?:minutes?|minuuttia|mins?|m)?(?![a-zäö])"
 _SEP = r"[\s,.:;/-]*"
 
 SIDE_FIRST = re.compile(rf"^\s*{_SIDE}{_SEP}(?:{_MIN})?", re.I)
 MIN_FIRST = re.compile(rf"^\s*{_MIN}{_SEP}{_SIDE}", re.I)
-MIN_ONLY = re.compile(r"^\s*(?P<min>\d{1,3})\s*(?:minutes?|minuuttia|mins?|m)(?![a-zäö])", re.I)
-_ANY_SIDE = re.compile(r"(?<![a-zäö])(left|right|vasen|oikea|l|r)(?![a-zäö])", re.I)
+MIN_ONLY = re.compile(r"^\s*(?P<min>\d{1,3})(?!\d)\s*(?:minutes?|minuuttia|mins?|m)(?![a-zäö])", re.I)
+_ANY_SIDE = re.compile(r"(?<![a-zäö])(left|right|vasen|oikea|l|r|v|o)(?![a-zäö])", re.I)
 
 MAX_PLAUSIBLE_MIN = 90
 

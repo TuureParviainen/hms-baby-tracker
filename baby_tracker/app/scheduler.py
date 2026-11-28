@@ -352,21 +352,27 @@ class Reminders:
     def _hrs(h: float):
         return int(h) if h == int(h) else h
 
-    def arm_pump(self, side: str) -> None:
-        """Schedule (or reschedule) the reminder for one pump side."""
+    def arm_pump(self, side: str, anchor: dt.datetime | None = None) -> None:
+        """Schedule (or reschedule) the reminder for one pump side.
+
+        `anchor` (the session's start, from the feed sheet) is what the "last
+        pump" sensors count from too; default now."""
         side = side or "?"
         now, when = self._now()
-        run_at = now + dt.timedelta(hours=self.cfg.pump_hours)
+        run_at = (anchor or now) + dt.timedelta(hours=self.cfg.pump_hours)
         self.sched.add_job(
             self._fire_pump, "date", run_date=run_at,
             args=[side, when], id=f"pump_{side}", replace_existing=True,
         )
         log.info("armed pump reminder side=%s at %s", side, run_at.isoformat())
 
-    def arm_feed(self, subtype: str) -> None:
-        """Schedule (or reschedule) the single feed reminder; any feed resets it."""
+    def arm_feed(self, subtype: str, anchor: dt.datetime | None = None) -> None:
+        """Schedule (or reschedule) the single feed reminder; any feed resets it.
+
+        `anchor` = the feed's start (feed sheet), matching what the "last feed"
+        sensors and the remote count from; default now."""
         now, when = self._now()
-        run_at = now + dt.timedelta(hours=self.cfg.feed_hours)
+        run_at = (anchor or now) + dt.timedelta(hours=self.cfg.feed_hours)
         self.sched.add_job(
             self._fire_feed, "date", run_date=run_at,
             args=[subtype or "", when], id="feed", replace_existing=True,

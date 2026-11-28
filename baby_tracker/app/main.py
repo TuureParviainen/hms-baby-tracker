@@ -81,6 +81,7 @@ class EventIn(BaseModel):
     # A logged_at close to now from the feed sheet is still a LIVE event: it arms
     # the feed/pump reminder and consumes supplies like a one-tap log does.
     live: bool = False
+    running: bool = False            # "Start now": a breast feed still in progress
 
 
 class EventPatch(BaseModel):
@@ -93,6 +94,7 @@ class EventPatch(BaseModel):
     duration_min: float | None = None
     value: float | None = None
     value_unit: str | None = None
+    running: bool | None = None
 
 
 class NoteIn(BaseModel):
@@ -303,13 +305,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                                    source="api", logged_at=None,
                                    value=None, value_unit=None,
                                    reminder_id=None, side=None, duration_min=None,
-                                   live=False):
+                                   live=False, running=False):
         row = await ingest.create_event(db, cfg, event_type, event_subtype, note,
                                         logged_at, value, value_unit, reminder_id,
-                                        side, duration_min)
+                                        side, duration_min, running)
         # `live` (feed sheet, time within LIVE_WINDOW of now) behaves like a
         # one-tap log for reminders/supplies even though it carries a logged_at.
+        # Its reminder counts from the feed's START, like the sensors do.
+        anchor = None
         if live and logged_at is not None and _is_recent(logged_at):
+            anchor = ingest._parse(row["logged_at"])
             logged_at = None
         # The dose a series asked for was just given: restart its countdown from
         # now, so "every 6h" means six hours from this record (SDD-008). Only a
@@ -320,9 +325,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # Reminders are "X minutes from now" — only arm for live events, never for
         # a backfilled past event (logged_at set).
         if logged_at is None and event_type == "pump":
-            reminders.arm_pump(row.get("event_subtype") or "?")
+            reminders.arm_pump(row.get("event_subtype") or "?", anchor)
         elif logged_at is None and event_type == "feed":
-            reminders.arm_feed(row.get("event_subtype") or "")
+            reminders.arm_feed(row.get("event_subtype") or "", anchor)
         # Auto-decrement supplies whose consume rule matches this LIVE event
         # (backfilled past events don't consume — SDD-002 §4.1). Fire a one-shot
         # low reminder for any item that just crossed its threshold.
@@ -435,7 +440,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         row = await ingest_and_broadcast(
             ev.event_type, ev.event_subtype, ev.note, "api", ev.logged_at,
             ev.value, ev.value_unit, side=ev.side, duration_min=ev.duration_min,
-            live=ev.live,
+            live=ev.live, running=ev.running,
         )
         return {"ok": True, "event": row}
 
@@ -463,16 +468,21 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             kwargs["value"] = ev.value
         if "value_unit" in fields:
             kwargs["value_unit"] = ev.value_unit
+        if "running" in fields:
+            kwargs["running"] = bool(ev.running)
+        # Giving a running feed a length stops it.
+        if kwargs.get("duration_min") is not None:
+            kwargs["running"] = False
         before = await db.get_event(event_id)
         if before["event_type"] == "pump" and kwargs.get("side"):
             kwargs["event_subtype"] = {"L": "left", "R": "right"}[kwargs["side"]]
         row = await db.update_event(event_id, **kwargs)
         # Stopping a running feed (open -> duration set): the feed reminder
         # counts from now, like a fresh one-tap log.
-        if (before["event_type"] == "feed" and before.get("duration_min") is None
+        if (before["event_type"] == "feed" and before.get("running")
                 and kwargs.get("duration_min") is not None
                 and _is_recent(row["logged_at"])):
-            reminders.arm_feed(row.get("event_subtype") or "")
+            reminders.arm_feed(row.get("event_subtype") or "", ingest._parse(row["logged_at"]))
         await rebroadcast()
         log.info("event edited -> #%s %s", event_id, sorted(kwargs))
         return {"ok": True, "event": row}
@@ -503,6 +513,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         """Last breast side / last pump / running feeds, for the feed sheet."""
         return analytics.last_feeds(await db.events_of_types(("feed", "pump")))
 
+    def today_bucket(start_hour: int) -> str:
+        """Today's date in day-bucket terms: before start_hour it is still yesterday."""
+        local = dt.datetime.now(dt.timezone.utc).astimezone(ZoneInfo(cfg.timezone))
+        return (local.date() - dt.timedelta(days=1 if local.hour < start_hour else 0)).isoformat()
+
     @app.get("/api/stats")
     async def get_stats(view: str = "day", date: str | None = None, start_hour: int = 6,
                         start: str | None = None, end: str | None = None):
@@ -518,24 +533,31 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             # Custom window: [start, end] inclusive, either order, max 92 days.
             first, last = min(first, last), max(first, last)
             rows = await db.events_of_types(analytics.TYPES)
-            return analytics.build(rows, cfg.timezone, "custom", last, start_hour,
-                                   n_days=(last - first).days + 1)
+            out = analytics.build(rows, cfg.timezone, "custom", last, start_hour,
+                                  n_days=(last - first).days + 1)
+            out["today"] = today_bucket(start_hour)
+            return out
         if day is None:
-            # "Today" in day-bucket terms: before start_hour it is still yesterday's row.
-            local = dt.datetime.now(dt.timezone.utc).astimezone(tz)
-            day = local.date() - dt.timedelta(days=1 if local.hour < start_hour else 0)
+            day = dt.date.fromisoformat(today_bucket(start_hour))
         rows = await db.events_of_types(analytics.TYPES)
-        return analytics.build(rows, cfg.timezone, view, day, start_hour)
+        out = analytics.build(rows, cfg.timezone, view, day, start_hour)
+        out["today"] = today_bucket(start_hour)
+        return out
 
     @app.post("/api/backfill/notes")
-    async def post_backfill_notes(apply: bool = False):
-        """Preview (default) or apply side/minutes parsed from old feed notes."""
+    async def post_backfill_notes(apply: bool = False, payload: dict = Body(default={})):
+        """Preview (default) or apply side/minutes parsed from old feed notes.
+
+        Apply writes only the ids the client previewed (`{"ids": [...]}`), so a
+        row logged in between is never filled without being reviewed."""
         rows = await db.events_of_types(("feed", "pump"))
         found = feedparse.candidates(rows)
         applied = 0
         if apply:
+            ids = payload.get("ids") if isinstance(payload, dict) else None
+            allowed = {int(i) for i in ids} if isinstance(ids, list) else None
             for c in found:
-                if c["fill"]:
+                if c["fill"] and (allowed is None or c["id"] in allowed):
                     await db.update_event(c["id"], **c["fill"])
                     applied += 1
             if applied:
@@ -561,7 +583,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if not isinstance(tables, dict) or not (set(tables) & set(EXPORT_TABLES)):
             return JSONResponse({"ok": False, "error": "not a Baby Tracker backup file"},
                                 status_code=400)
-        counts = await db.import_all(tables, replace=True)
+        counts = await db.import_all(tables, replace=True, schema=payload.get("schema") or 1)
         # A restore replaces the reminder rows, so the armed jobs (which mirror
         # them) have to be rebuilt from the new set.
         reminders.clear_series()

@@ -28,6 +28,7 @@
   var chipTimer = null;
   var toastTimer = null;
   var discardArmed = false;
+  var opener = null;        // element focused before the sheet opened
 
   function $(id) { return document.getElementById(id); }
   function BT() { return window.BT; }
@@ -85,39 +86,45 @@
       sides[i].setAttribute("aria-pressed", on ? "true" : "false");
       sides[i].classList.toggle("on", on);
     }
-    if (document.activeElement !== st.durInp) st.durInp.value = st.dur;
+    if (document.activeElement !== st.durInp) st.durInp.value = st.dur === null ? "" : st.dur;
+    st.durInp.placeholder = "—";
     $("fs-warn").hidden = !(st.dur > WARN_MIN);
     if (st.mlInp && document.activeElement !== st.mlInp) st.mlInp.value = st.ml === null ? "" : st.ml;
     $("fs-clock").textContent = fmtClock(st.startMs);
     if (document.activeElement !== $("fs-start")) $("fs-start").value = BT().toLocalInput(new Date(st.startMs));
-    var endMs = st.startMs + st.dur * 60000;
-    $("fs-ends").textContent = t("feed.endsAt", { time: fmtClock(endMs) }) +
-      (endMs > Date.now() + 60000 ? " · " + t("feed.inFuture") : "");
-    $("fs-ends").classList.toggle("warn", endMs > Date.now() + 60000);
-    var ok = !!st.side;
+    var endMs = st.dur === null ? null : st.startMs + st.dur * 60000;
+    var future = endMs !== null && endMs > Date.now() + 60000;
+    $("fs-ends").textContent = endMs === null ? t("feed.noLength")
+      : t(future ? "feed.endsAtFuture" : "feed.endsAt", { time: fmtClock(endMs) });
+    $("fs-ends").classList.toggle("warn", future);
+    // A new feed needs a side; editing an old untagged row may keep it blank.
+    var ok = !!st.side || st.mode === "edit";
     $("fs-save").disabled = !ok;
-    $("fs-startnow").disabled = !ok;
+    $("fs-startnow").disabled = !st.side;
     $("fs-save").textContent = ok ? saveLabel() : t("feed.pickSide");
   }
   function saveLabel() {
     if (st.mode === "stop") return t("feed.stopSave", { min: st.dur });
+    if (st.dur === null) return t("feed.save");
     return t("feed.saveMin", { min: st.dur });
   }
+  function baseDur() { return st.dur !== null ? st.dur : +(recall("bt_dur_" + st.kind) || 15); }
 
   function setDirty() { st.dirty = true; resetDiscard(); }
 
   // --- open / close -----------------------------------------------------------
   function open(cfg) {
+    opener = document.activeElement;
     st = cfg;
     st.dirty = false;
     resetDiscard();
     var isPump = st.kind === "pump";
-    $("fs-title").textContent = st.mode === "stop" ? t("feed.titleStop")
-      : (isPump ? t("feed.titlePump") : t("feed.titleBreast")) +
-        (st.mode === "edit" ? " · " + t("feed.titleEdit") : "");
+    $("fs-title").textContent = t(st.mode === "stop" ? "feed.titleStop"
+      : st.mode === "edit" ? (isPump ? "feed.titleEditPump" : "feed.titleEditBreast")
+      : (isPump ? "feed.titlePump" : "feed.titleBreast"));
     st.durInp = buildStepper($("fs-dur"), DUR_STEPS, t("unit.min"),
-      function (d) { st.dur = clampDur(st.dur + d); setDirty(); render(); },
-      function (v) { st.dur = clampDur(v || 0); setDirty(); render(); });
+      function (d) { st.dur = clampDur(baseDur() + d); setDirty(); render(); },
+      function (v) { st.dur = v === null ? null : clampDur(v); setDirty(); render(); });
     $("fs-ml-block").hidden = !isPump;
     st.mlInp = isPump ? buildStepper($("fs-ml"), ML_STEPS, "ml",
       function (d) { st.ml = Math.max(0, (st.ml || 0) + d); setDirty(); render(); },
@@ -132,13 +139,17 @@
     $("fs-backdrop").hidden = false;
     document.body.classList.add("fs-open");
     render();
+    $("fs-sheet").scrollTop = 0;
     var first = st.side ? $("fs-save") : document.querySelector("#fs-sheet .fs-side");
-    if (first) first.focus();
+    if (first) first.focus({ preventScroll: true });
   }
   function close() {
     st = null;
     $("fs-backdrop").hidden = true;
     document.body.classList.remove("fs-open");
+    // Give focus back to the tile / row the sheet was opened from.
+    if (opener && document.body.contains(opener)) opener.focus({ preventScroll: true });
+    opener = null;
   }
   function resetDiscard() {
     discardArmed = false;
@@ -209,7 +220,9 @@
   function openStop(r) {
     var started = new Date(r.logged_at).getTime();
     open({ mode: "stop", kind: "breast", id: r.id, side: r.side,
-           before: { logged_at: r.logged_at, side: r.side, duration_min: null },
+           before: { logged_at: r.logged_at, side: r.side, duration_min: null, running: true },
+           row: { event_type: "feed", event_subtype: "breast", note: r.note || null,
+                  logged_at: r.logged_at, side: r.side },
            dur: clampDur((Date.now() - started) / 60000), ml: null,
            startMs: started,
            hint: t("feed.runningSince", { side: sideWord(r.side), time: fmtClock(started) }),
@@ -217,16 +230,14 @@
   }
 
   function openEdit(e) {
-    if (e.event_type === "feed" && e.side && (e.duration_min === null || e.duration_min === undefined) &&
+    if (e.event_type === "feed" && e.running && (e.duration_min === null || e.duration_min === undefined) &&
         Date.now() - new Date(e.logged_at).getTime() < 3 * 3600000) {
-      openStop({ id: e.id, side: e.side, logged_at: e.logged_at });
-      st.row = { event_type: "feed", event_subtype: "breast", note: e.note || null,
-                 logged_at: e.logged_at, side: e.side };
+      openStop({ id: e.id, side: e.side, logged_at: e.logged_at, note: e.note });
       return;
     }
     var started = new Date(e.logged_at).getTime();
-    var dur = e.duration_min !== null && e.duration_min !== undefined ? clampDur(e.duration_min)
-      : (+(recall("bt_dur_" + (e.event_type === "pump" ? "pump" : "breast")) || 15));
+    // Unknown length stays unknown: saving a note fix must not invent "15 min".
+    var dur = e.duration_min !== null && e.duration_min !== undefined ? clampDur(e.duration_min) : null;
     var side = e.side || (e.event_subtype === "left" ? "L" : e.event_subtype === "right" ? "R" : null);
     open({ mode: "edit", kind: e.event_type === "pump" ? "pump" : "breast", id: e.id,
            side: side, dur: dur,
@@ -236,7 +247,7 @@
                   logged_at: e.logged_at, side: e.side || null,
                   duration_min: e.duration_min === undefined ? null : e.duration_min,
                   value: e.value === undefined ? null : e.value, value_unit: e.value_unit || null },
-           before: { logged_at: e.logged_at, side: e.side || null,
+           before: { logged_at: e.logged_at, side: e.side || null, event_subtype: e.event_subtype || null,
                      duration_min: e.duration_min === undefined ? null : e.duration_min,
                      note: e.note || null, value: e.value === undefined ? null : e.value,
                      value_unit: e.value_unit || null } });
@@ -244,20 +255,25 @@
 
   // --- save -------------------------------------------------------------------
   function summaryText(kind, side, dur, ml) {
-    var bits = [kind === "pump" ? t("journal.pump") : t("journal.breastFeed"), sideWord(side)];
+    var bits = [kind === "pump" ? t("journal.pump") : t("journal.breastFeed")];
+    if (side) bits.push(sideWord(side));
     if (dur !== null) bits.push(dur + " " + t("unit.min"));
     if (ml) bits.push(ml + " ml");
     return bits.join(" · ");
   }
 
   function save() {
-    if (!st || !st.side) return;
+    if (!st || (!st.side && st.mode !== "edit")) return;
     var s = st;
     var startIso = new Date(s.startMs).toISOString();
     var note = $("fs-note").value.trim();
-    store("bt_dur_" + s.kind, s.dur);
-    if (s.kind === "pump" && s.ml !== null) store("bt_ml_pump", s.ml);
-    var body = { side: s.side, duration_min: s.dur, logged_at: startIso };
+    if (s.mode === "new") {   // only fresh logs teach the defaults
+      if (s.dur !== null) store("bt_dur_" + s.kind, s.dur);
+      if (s.kind === "pump" && s.ml !== null) store("bt_ml_pump", s.ml);
+    }
+    var body = { logged_at: startIso };
+    if (s.side) body.side = s.side;
+    if (s.dur !== null) body.duration_min = s.dur;
     // Stop mode doesn't know the running row's note: only send one if typed.
     if (s.mode !== "stop" || note) body.note = note || null;
     if (s.kind === "pump") { body.value = s.ml; body.value_unit = s.ml !== null ? "ml" : null; }
@@ -299,7 +315,7 @@
     var side = st.side, note = $("fs-note").value.trim();
     close();
     BT().apiPost("api/event", { event_type: "feed", event_subtype: "breast", side: side,
-                                note: note || null })
+                                running: true, note: note || null })
       .then(function (res) {
         toast(t("feed.startedToast", { side: sideWord(side) }),
               function () { return BT().apiDelete("api/event/" + res.event.id); });
@@ -338,7 +354,7 @@
       tile.appendChild(chip);
     }
     tile.classList.add("running");
-    chip.textContent = r.side + " " + mmss(Date.now() - new Date(r.logged_at).getTime());
+    chip.textContent = "⏱ " + r.side + " " + mmss(Date.now() - new Date(r.logged_at).getTime());
   }
   function onRefresh() {
     BT().apiGet("api/feed/last").then(function (d) {

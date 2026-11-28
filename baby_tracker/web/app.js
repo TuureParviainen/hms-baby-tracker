@@ -482,7 +482,7 @@
     if (e.event_type === "feed" && e.event_subtype === "breast" && e.side) bits.push(e.side === "L" ? t("feed.sideL") : t("feed.sideR"));
     if (e.event_type === "feed" || e.event_type === "pump") {
       if (e.duration_min !== null && e.duration_min !== undefined) bits.push(Math.round(e.duration_min) + " " + t("unit.min"));
-      else if (e.side && e.event_type === "feed") bits.push(t("feed.running"));
+      else if (e.running && e.event_type === "feed") bits.push(t("feed.running"));
       if (e.value !== null && e.value !== undefined && e.value_unit === "ml") bits.push(Math.round(e.value) + " ml");
     }
     return bits.length ? " · " + bits.join(" · ") : "";

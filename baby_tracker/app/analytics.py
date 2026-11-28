@@ -108,7 +108,7 @@ def build(rows: list[dict], tz_name: str, view: str, date: dt.date,
         if (et == "feed" and sub == "breast") or et == "pump":
             if dur is not None:
                 end, is_open = t + dt.timedelta(minutes=float(dur)), False
-            elif r.get("side") and et == "feed" and now - t <= OPEN_FEED_MAX:
+            elif r.get("running") and et == "feed" and now - t <= OPEN_FEED_MAX:
                 end, is_open = now, True           # running ("Start now")
             else:
                 end, is_open = None, False         # untagged one-tap log
@@ -219,7 +219,7 @@ def last_feeds(rows: list[dict], now: dt.datetime | None = None) -> dict:
                         and r.get("event_subtype") == "breast" and r.get("side")), None)
     last_pump = next((r for r in evs if r["event_type"] == "pump"), None)
     running = [r for r in evs if r["event_type"] == "feed" and r.get("event_subtype") == "breast"
-               and r.get("side") and r.get("duration_min") is None
+               and r.get("running") and r.get("duration_min") is None
                and now - _parse(r["logged_at"]) <= OPEN_FEED_MAX]
 
     def slim(r):

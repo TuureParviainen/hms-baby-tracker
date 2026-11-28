@@ -27,8 +27,9 @@ _UNSET = object()
 # Every event SELECT reads the same columns (one list, both backends).
 # side/duration_min: breast/pump side ("L"/"R") and minutes. A pump amount
 # rides on the generic value/value_unit pair ("ml"), like growth readings.
+# running: 1 only for a breast feed started with "Start now" and not stopped yet.
 EVENT_COLS = ("id, event_type, event_subtype, note, logged_at, value, value_unit, "
-              "reminder_id, side, duration_min")
+              "reminder_id, side, duration_min, running")
 
 # Get Ready tab: popular prep suggestions seeded when the table is first
 # created (all editable). Catalog keys, so the seeds follow the `language`
@@ -67,7 +68,7 @@ REMINDER_FIELDS = (
 # fresh primary keys (no sequence surgery, no clashes with existing rows).
 EXPORT_TABLES = {
     "baby_events": ("event_type", "event_subtype", "note", "logged_at", "value",
-                    "value_unit", "reminder_id", "side", "duration_min"),
+                    "value_unit", "reminder_id", "side", "duration_min", "running"),
     "baby_supplies": SUPPLY_FIELDS,
     "baby_checklist": ("label", "position", "done", "done_at", "updated_at"),
     "baby_summaries": ("text", "provider", "source", "generated_at", "day"),
@@ -82,12 +83,26 @@ IMPORT_ORDER = ("baby_reminders", "baby_supplies", "baby_checklist",
                 "baby_summaries", "baby_events")
 
 
-def _remap_reminder(r: dict, id_map: dict):
-    """New reminder id for an imported event (old backups: keep as-is)."""
+def _remap_reminder(r: dict, id_map: dict, strict: bool):
+    """New reminder id for an imported event. Schema-2 backups carry reminder
+    ids, so an unknown id means the series is gone (None); schema-1 backups
+    can't be remapped and keep the old value as before."""
     old = r.get("reminder_id")
-    if old is None or not id_map:
+    if old is None:
+        return None
+    if not strict:
         return old
     return id_map.get(int(old))
+
+
+def _utc_iso(v):
+    """Imported logged_at -> UTC ISO text (keeps string ordering chronological)."""
+    if not v:
+        return v
+    try:
+        return _parse(v).astimezone(dt.timezone.utc).isoformat()
+    except (TypeError, ValueError):
+        return v
 
 
 # Timestamp columns that Postgres stores as timestamptz (need datetime on insert).
@@ -116,6 +131,8 @@ def _clean_row(d: dict) -> dict:
     """Round a row's numeric `value` in place (see `_round_value`)."""
     if d.get("value") is not None:
         d["value"] = _round_value(d["value"])
+    if d.get("duration_min") is not None:
+        d["duration_min"] = _round_value(d["duration_min"])
     return d
 
 
@@ -176,7 +193,8 @@ CREATE TABLE IF NOT EXISTS baby_events (
     -- series never reset each other. NULL for every ordinary log.
     reminder_id   INTEGER,
     side          TEXT,
-    duration_min  REAL
+    duration_min  REAL,
+    running       INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_baby_events_logged_at ON baby_events (logged_at DESC);
 CREATE INDEX IF NOT EXISTS idx_baby_events_type ON baby_events (event_type);
@@ -270,6 +288,20 @@ class SqliteDatabase:
                 await db.execute("ALTER TABLE baby_events ADD COLUMN side TEXT")
             if "duration_min" not in cols:
                 await db.execute("ALTER TABLE baby_events ADD COLUMN duration_min REAL")
+            if "running" not in cols:
+                await db.execute("ALTER TABLE baby_events ADD COLUMN running INTEGER")
+            # logged_at is compared as TEXT, so every row must carry the same
+            # (UTC) offset. Older versions stored whatever offset a client sent.
+            cur = await db.execute(
+                "SELECT id, logged_at FROM baby_events WHERE logged_at NOT LIKE '%+00:00'")
+            for rid, la in await cur.fetchall():
+                try:
+                    fixed = _parse(la).astimezone(dt.timezone.utc).isoformat()
+                except (TypeError, ValueError):
+                    continue
+                if fixed != la:
+                    await db.execute("UPDATE baby_events SET logged_at = ? WHERE id = ?",
+                                     (fixed, rid))
             if fresh:
                 now = _now_iso()
                 labels = default_checklist() if seed is None else seed
@@ -291,6 +323,7 @@ class SqliteDatabase:
         reminder_id: int | None = None,
         side: str | None = None,
         duration_min: float | None = None,
+        running: bool = False,
     ) -> int:
         import aiosqlite
 
@@ -298,10 +331,11 @@ class SqliteDatabase:
         async with aiosqlite.connect(self.path) as db:
             cur = await db.execute(
                 "INSERT INTO baby_events (event_type, event_subtype, note, logged_at, "
-                "value, value_unit, reminder_id, side, duration_min) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "value, value_unit, reminder_id, side, duration_min, running) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (event_type, event_subtype or None, note or None, logged_at,
-                 value, value_unit or None, reminder_id, side or None, duration_min),
+                 value, value_unit or None, reminder_id, side or None, duration_min,
+                 1 if running else None),
             )
             await db.commit()
             return cur.lastrowid
@@ -372,7 +406,7 @@ class SqliteDatabase:
 
     async def update_event(self, event_id: int, logged_at=_UNSET, note=_UNSET,
                            event_subtype=_UNSET, side=_UNSET, duration_min=_UNSET,
-                           value=_UNSET, value_unit=_UNSET) -> dict | None:
+                           value=_UNSET, value_unit=_UNSET, running=_UNSET) -> dict | None:
         """Partial update; fields left as _UNSET are untouched. Returns the row."""
         import aiosqlite
 
@@ -384,7 +418,8 @@ class SqliteDatabase:
         if event_subtype is not _UNSET:
             sets.append("event_subtype = ?"); vals.append(event_subtype or None)
         for col, v in (("side", side), ("duration_min", duration_min),
-                       ("value", value), ("value_unit", value_unit)):
+                       ("value", value), ("value_unit", value_unit),
+                       ("running", running if running is _UNSET else (1 if running else None))):
             if v is not _UNSET:
                 sets.append(f"{col} = ?"); vals.append(None if v == "" else v)
         if sets:
@@ -711,9 +746,10 @@ class SqliteDatabase:
         return {"app": "hms-baby-tracker", "schema": EXPORT_SCHEMA,
                 "exported_at": _now_iso(), "tables": tables}
 
-    async def import_all(self, tables: dict, replace: bool = True) -> dict:
+    async def import_all(self, tables: dict, replace: bool = True, schema: int = 1) -> dict:
         import aiosqlite
 
+        strict = int(schema or 1) >= 2
         counts, id_map = {}, {}
         async with aiosqlite.connect(self.path) as db:
             for table in IMPORT_ORDER:
@@ -726,7 +762,8 @@ class SqliteDatabase:
                 for r in rows:
                     vals = [r.get(c) for c in cols]
                     if table == "baby_events":
-                        vals[cols.index("reminder_id")] = _remap_reminder(r, id_map)
+                        vals[cols.index("reminder_id")] = _remap_reminder(r, id_map, strict)
+                        vals[cols.index("logged_at")] = _utc_iso(r.get("logged_at"))
                     cur = await db.execute(
                         f"INSERT INTO {table} ({collist}) VALUES ({placeholders})", vals)
                     if table == "baby_reminders" and r.get("_id") is not None:
@@ -800,7 +837,8 @@ CREATE TABLE IF NOT EXISTS baby_events (
     -- See the SQLite schema: the series this row was logged from (SDD-008).
     reminder_id   bigint,
     side          text,
-    duration_min  real
+    duration_min  real,
+    running       integer
 );
 CREATE INDEX IF NOT EXISTS idx_baby_events_logged_at ON baby_events (logged_at DESC);
 CREATE INDEX IF NOT EXISTS idx_baby_events_type ON baby_events (event_type);
@@ -810,6 +848,7 @@ ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS value_unit text;
 ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS reminder_id bigint;
 ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS side text;
 ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS duration_min real;
+ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS running integer;
 
 CREATE TABLE IF NOT EXISTS baby_supplies (
     id                    bigserial PRIMARY KEY,
@@ -923,16 +962,18 @@ class PostgresDatabase:
         reminder_id: int | None = None,
         side: str | None = None,
         duration_min: float | None = None,
+        running: bool = False,
     ) -> int:
         when = _parse(logged_at) if logged_at else dt.datetime.now(dt.timezone.utc)
         pool = await self._get_pool()
         async with pool.acquire() as con:
             row = await con.fetchrow(
                 "INSERT INTO baby_events (event_type, event_subtype, note, logged_at, "
-                "value, value_unit, reminder_id, side, duration_min) "
-                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+                "value, value_unit, reminder_id, side, duration_min, running) "
+                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
                 event_type, event_subtype or None, note or None, when,
                 value, value_unit or None, reminder_id, side or None, duration_min,
+                1 if running else None,
             )
         return int(row["id"])
 
@@ -1001,7 +1042,7 @@ class PostgresDatabase:
 
     async def update_event(self, event_id: int, logged_at=_UNSET, note=_UNSET,
                            event_subtype=_UNSET, side=_UNSET, duration_min=_UNSET,
-                           value=_UNSET, value_unit=_UNSET) -> dict | None:
+                           value=_UNSET, value_unit=_UNSET, running=_UNSET) -> dict | None:
         """Partial update; fields left as _UNSET are untouched. Returns the row."""
         sets, vals = [], []
         if logged_at is not _UNSET:
@@ -1011,7 +1052,8 @@ class PostgresDatabase:
         if event_subtype is not _UNSET:
             vals.append(event_subtype or None); sets.append(f"event_subtype = ${len(vals)}")
         for col, v in (("side", side), ("duration_min", duration_min),
-                       ("value", value), ("value_unit", value_unit)):
+                       ("value", value), ("value_unit", value_unit),
+                       ("running", running if running is _UNSET else (1 if running else None))):
             if v is not _UNSET:
                 vals.append(None if v == "" else v); sets.append(f"{col} = ${len(vals)}")
         if sets:
@@ -1295,8 +1337,9 @@ class PostgresDatabase:
         return {"app": "hms-baby-tracker", "schema": EXPORT_SCHEMA,
                 "exported_at": _now_iso(), "tables": tables}
 
-    async def import_all(self, tables: dict, replace: bool = True) -> dict:
+    async def import_all(self, tables: dict, replace: bool = True, schema: int = 1) -> dict:
         pool = await self._get_pool()
+        strict = int(schema or 1) >= 2
         counts, id_map = {}, {}
         async with pool.acquire() as con:
             async with con.transaction():
@@ -1311,7 +1354,7 @@ class PostgresDatabase:
                         vals = [_parse(r[c]) if (c in _PG_TS_COLS and r.get(c))
                                 else r.get(c) for c in cols]
                         if table == "baby_events":
-                            vals[cols.index("reminder_id")] = _remap_reminder(r, id_map)
+                            vals[cols.index("reminder_id")] = _remap_reminder(r, id_map, strict)
                         new_id = await con.fetchval(
                             f"INSERT INTO {table} ({collist}) VALUES ({placeholders}) "
                             "RETURNING id", *vals)
