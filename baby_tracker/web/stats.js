@@ -286,7 +286,7 @@
           diamond(svg, x0, y + rowH / 2, Math.min(5, rowH / 3), it);
           return;
         }
-        var fill = it.untagged ? "url(#st-h-untag)" : (C[it.side] || C.untagged);
+        var fill = it.sub === "bottle" ? C.bottle : it.untagged ? "url(#st-h-untag)" : (C[it.side] || C.untagged);
         var r = el("rect", { x: x0, y: iy, width: w, height: inner, fill: fill, rx: 2 }, svg);
         if (it.open) { r.setAttribute("stroke", C.open); r.setAttribute("stroke-dasharray", "3 2"); }
         addMark(r, it);
@@ -401,7 +401,7 @@
       var s = seg(c[0], c[1]), r, fill;
       if (it.type === "sleep") { r = R.sleep; fill = it.open ? C.sleepOpen : C.sleep; }
       else if (it.type === "pump") { r = R.pump; fill = C.pump; }
-      else { r = R.feed; fill = it.untagged ? "url(#st-h-untag)" : (C[it.side] || C.untagged); }
+      else { r = R.feed; fill = it.sub === "bottle" ? C.bottle : it.untagged ? "url(#st-h-untag)" : (C[it.side] || C.untagged); }
       var p = el("path", { d: arc(s[0], s[1], r[0], r[1]), fill: fill }, svg);
       if (it.open) { p.setAttribute("stroke", C.open); p.setAttribute("stroke-dasharray", "3 2"); }
       addMark(p, it);
@@ -469,7 +469,8 @@
     else if (it.type === "feed" && it.sub === "breast")
       txt = "🤱 " + range + " · " + (it.side ? sideWord(it.side) : t("stats.noSide")) +
         (it.end_ms ? " · " + len : " · " + t("stats.noLength"));
-    else if (it.type === "feed") txt = (it.sub === "solid" ? "🍎 " : "🍼 ") + s + (it.ml ? " · " + Math.round(it.ml) + " ml" : "");
+    else if (it.type === "feed") txt = (it.sub === "solid" ? "🍎 " : "🍼 ") + range + (len ? " · " + len : "") +
+      (it.ml ? " · " + Math.round(it.ml) + " ml" : "");
     else txt = "🧷 " + s;
     $("st-readout").textContent = txt;
   }

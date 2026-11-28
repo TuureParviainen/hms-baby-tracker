@@ -88,6 +88,7 @@
     }
     if (document.activeElement !== st.durInp) st.durInp.value = st.dur === null ? "" : st.dur;
     st.durInp.placeholder = "—";
+    if (st.mlInp) st.mlInp.placeholder = "—";
     $("fs-warn").hidden = !(st.dur > WARN_MIN);
     if (st.mlInp && document.activeElement !== st.mlInp) st.mlInp.value = st.ml === null ? "" : st.ml;
     $("fs-clock").textContent = fmtClock(st.startMs);
@@ -98,7 +99,7 @@
       : t(future ? "feed.endsAtFuture" : "feed.endsAt", { time: fmtClock(endMs) });
     $("fs-ends").classList.toggle("warn", future);
     // A new feed needs a side; editing an old untagged row may keep it blank.
-    var ok = !!st.side || st.mode === "edit";
+    var ok = !!st.side || st.mode === "edit" || st.kind === "bottle";
     $("fs-save").disabled = !ok;
     $("fs-startnow").disabled = !st.side;
     $("fs-save").textContent = ok ? saveLabel() : t("feed.pickSide");
@@ -118,15 +119,21 @@
     st = cfg;
     st.dirty = false;
     resetDiscard();
-    var isPump = st.kind === "pump";
+    var isPump = st.kind === "pump", isBottle = st.kind === "bottle";
+    var TITLES = {
+      breast: ["feed.titleBreast", "feed.titleEditBreast"],
+      pump: ["feed.titlePump", "feed.titleEditPump"],
+      bottle: ["feed.titleBottle", "feed.titleEditBottle"],
+    };
     $("fs-title").textContent = t(st.mode === "stop" ? "feed.titleStop"
-      : st.mode === "edit" ? (isPump ? "feed.titleEditPump" : "feed.titleEditBreast")
-      : (isPump ? "feed.titlePump" : "feed.titleBreast"));
+      : TITLES[st.kind][st.mode === "edit" ? 1 : 0]);
+    // A bottle has no side; pump and bottle carry an amount in ml.
+    $("fs-sheet").querySelector(".fs-sides").hidden = isBottle;
     st.durInp = buildStepper($("fs-dur"), DUR_STEPS, t("unit.min"),
       function (d) { st.dur = clampDur(baseDur() + d); setDirty(); render(); },
       function (v) { st.dur = v === null ? null : clampDur(v); setDirty(); render(); });
-    $("fs-ml-block").hidden = !isPump;
-    st.mlInp = isPump ? buildStepper($("fs-ml"), ML_STEPS, "ml",
+    $("fs-ml-block").hidden = !(isPump || isBottle);
+    st.mlInp = (isPump || isBottle) ? buildStepper($("fs-ml"), ML_STEPS, "ml",
       function (d) { st.ml = Math.max(0, (st.ml || 0) + d); setDirty(); render(); },
       function (v) { st.ml = v === null ? null : Math.max(0, Math.round(v)); setDirty(); render(); }) : null;
     buildShift();
@@ -187,6 +194,7 @@
 
   // --- entry points -----------------------------------------------------------
   function lastHint(kind) {
+    if (kind === "bottle") return null;
     var r = last && (kind === "pump" ? last.pump : last.breast);
     if (!r || !r.side) return null;
     var min = Math.round((Date.now() - new Date(r.logged_at).getTime()) / 60000);
@@ -201,7 +209,8 @@
       tileEl.classList.add("pressed");
       setTimeout(function () { tileEl.classList.remove("pressed"); }, 150);
     }
-    var kind = payload.event_type === "pump" ? "pump" : "breast";
+    var kind = payload.event_type === "pump" ? "pump"
+      : payload.event_subtype === "bottle" ? "bottle" : "breast";
     var running = !opts.backfill && kind === "breast" && last && last.running && last.running[0];
     if (running) { openStop(running); return; }
     var h = lastHint(kind);
@@ -211,9 +220,9 @@
     var durKey = "bt_dur_" + kind;
     var dur = +(recall(durKey) || 15);
     var ml = null;
-    if (kind === "pump") {
-      var lm = recall("bt_ml_pump");
-      ml = lm !== null && lm !== "" ? +lm : (last && last.pump && last.pump.ml) || null;
+    if (kind === "pump" || kind === "bottle") {
+      var lm = recall("bt_ml_" + kind);
+      ml = lm !== null && lm !== "" ? +lm : (last && last[kind] && last[kind].ml) || null;
     }
     var startMs = opts.startMs ? Math.min(Date.now(), opts.startMs) : roundMin(Date.now() - dur * 60000);
     open({ mode: "new", kind: kind, side: side, dur: dur, ml: ml, startMs: startMs,
@@ -243,7 +252,8 @@
     // Unknown length stays unknown: saving a note fix must not invent "15 min".
     var dur = e.duration_min !== null && e.duration_min !== undefined ? clampDur(e.duration_min) : null;
     var side = e.side || (e.event_subtype === "left" ? "L" : e.event_subtype === "right" ? "R" : null);
-    open({ mode: "edit", kind: e.event_type === "pump" ? "pump" : "breast", id: e.id,
+    open({ mode: "edit", id: e.id,
+           kind: e.event_type === "pump" ? "pump" : e.event_subtype === "bottle" ? "bottle" : "breast",
            side: side, dur: dur,
            ml: e.value_unit === "ml" && e.value !== null ? e.value : null,
            startMs: started, hint: null, note: e.note || "",
@@ -259,7 +269,8 @@
 
   // --- save -------------------------------------------------------------------
   function summaryText(kind, side, dur, ml) {
-    var bits = [kind === "pump" ? t("journal.pump") : t("journal.breastFeed")];
+    var bits = [kind === "pump" ? t("journal.pump") : kind === "bottle" ? t("journal.bottleFeed")
+      : t("journal.breastFeed")];
     if (side) bits.push(sideWord(side));
     if (dur !== null) bits.push(dur + " " + t("unit.min"));
     if (ml) bits.push(ml + " ml");
@@ -267,24 +278,26 @@
   }
 
   function save() {
-    if (!st || (!st.side && st.mode !== "edit")) return;
+    if (!st || (!st.side && st.mode !== "edit" && st.kind !== "bottle")) return;
     var s = st;
     var startIso = new Date(s.startMs).toISOString();
     var note = $("fs-note").value.trim();
     if (s.mode === "new") {   // only fresh logs teach the defaults
       if (s.dur !== null) store("bt_dur_" + s.kind, s.dur);
-      if (s.kind === "pump" && s.ml !== null) store("bt_ml_pump", s.ml);
+      if (s.kind !== "breast" && s.ml !== null) store("bt_ml_" + s.kind, s.ml);
     }
     var body = { logged_at: startIso };
     if (s.side) body.side = s.side;
     if (s.dur !== null) body.duration_min = s.dur;
     // Stop mode doesn't know the running row's note: only send one if typed.
     if (s.mode !== "stop" || note) body.note = note || null;
-    if (s.kind === "pump") { body.value = s.ml; body.value_unit = s.ml !== null ? "ml" : null; }
+    if (s.kind !== "breast") { body.value = s.ml; body.value_unit = s.ml !== null ? "ml" : null; }
     var req, undo;
     if (s.mode === "new") {
       body.event_type = s.kind === "pump" ? "pump" : "feed";
-      body.event_subtype = s.kind === "pump" ? (s.side === "L" ? "left" : "right") : "breast";
+      body.event_subtype = s.kind === "pump" ? (s.side === "L" ? "left" : "right")
+        : s.kind === "bottle" ? "bottle" : "breast";
+      if (s.kind === "bottle") delete body.side;
       body.live = !s.backfill;   // a backfilled past feed never arms reminders
       req = BT().apiPost("api/event", body);
       undo = function (row) { return BT().apiDelete("api/event/" + row.id); };
@@ -296,7 +309,7 @@
     close();
     req.then(function (res) {
       if (s.onSaved) s.onSaved();
-      toast(t("feed.logged", { what: summaryText(s.kind, s.side, s.dur, s.kind === "pump" ? s.ml : null) }),
+      toast(t("feed.logged", { what: summaryText(s.kind, s.side, s.dur, s.kind !== "breast" ? s.ml : null) }),
             function () { return undo(res.event); });
       return BT().refresh();
     }).catch(function (err) { BT().setStatus(t("err.failedLog", { msg: err.message }), true); });

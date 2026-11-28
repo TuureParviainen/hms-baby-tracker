@@ -488,6 +488,12 @@
     return bits.length ? " · " + bits.join(" · ") : "";
   }
 
+  // Breast, bottle and pump log/edit through the feed sheet (feed.js).
+  function usesSheet(e) {
+    return e.event_type === "pump" ||
+      (e.event_type === "feed" && (e.event_subtype === "breast" || e.event_subtype === "bottle"));
+  }
+
   function renderJournal(entries) {
     var ul = document.getElementById("journal");
     ul.textContent = "";
@@ -522,8 +528,7 @@
           var wasOpen = li.classList.contains("open");
           collapseEditors();
           // Breast feeds and pumps edit in the same sheet they were logged with.
-          var sheetable = window.BTFeed && ((e.event_type === "feed" && e.event_subtype === "breast") ||
-                                            e.event_type === "pump");
+          var sheetable = window.BTFeed && usesSheet(e);
           if (sheetable) { window.BTFeed.openEdit(e); return; }
           if (wasOpen) { refresh(); } else { openEditor(li, e); }
         });
@@ -1063,8 +1068,7 @@
     if (iso) payload.logged_at = iso;
     // Breast feeds and pumps backfill through the same sheet as the tiles
     // (side, start, duration, ml), starting at the time picked here.
-    var sheetable = (payload.event_type === "feed" && payload.event_subtype === "breast") ||
-                    payload.event_type === "pump";
+    var sheetable = usesSheet(payload);
     if (sheetable && window.BTFeed) {
       window.BTFeed.openNew(payload, null, {
         startMs: iso ? new Date(iso).getTime() : null, note: noteVal, backfill: true,
@@ -1551,8 +1555,8 @@
         if (!groupOn || !visible(moduleOf(def[2]))) return;
         var btn = makeTile(t(def[0]), def[1], def[3], def[4]);
         var p = def[2];
-        var sheet = window.BTFeed && ((p.event_type === "feed" && p.event_subtype === "breast") || p.event_type === "pump");
-        if (sheet) btn.setAttribute("data-sheet", p.event_type === "pump" ? "pump-" + p.event_subtype : "breast");
+        var sheet = window.BTFeed && usesSheet(p);
+        if (sheet) btn.setAttribute("data-sheet", p.event_type === "pump" ? "pump-" + p.event_subtype : p.event_subtype);
         btn.addEventListener("click", function () {
           if (sheet) window.BTFeed.openNew(p, btn); else sendEvent(p, btn);
         });

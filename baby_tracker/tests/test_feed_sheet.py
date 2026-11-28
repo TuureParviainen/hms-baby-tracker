@@ -309,3 +309,13 @@ def test_init_normalises_offsets_to_utc(tmp_path):
         assert (await db.recent(1))[0]["logged_at"] == "2026-11-01T09:00:00+00:00"
 
     asyncio.run(run())
+
+
+def test_timed_bottle_counts_as_fed_time_not_untagged():
+    rows = [_ev(1, "feed", "bottle", _h(2026, 11, 2, 9), dur=20, value=120, unit="ml"),
+            _ev(2, "feed", "bottle", _h(2026, 11, 2, 12), value=90, unit="ml")]   # no length: a point
+    out = analytics.build(rows, "Europe/Helsinki", "day", dt.date(2026, 11, 2), 6, _h(2026, 11, 5, 0))
+    k = out["days"][0]["kpi"]
+    assert k["bottle_feeds"] == 2 and k["bottle_ml"] == 210
+    assert k["feed_min"] == 20 and k["untagged_feeds"] == 0
+    assert [i["sub"] for i in out["intervals"]] == ["bottle"]

@@ -380,5 +380,7 @@
   "feed.endsAtFuture": "Termina {time} (en el futuro)",
   "feed.noLength": "Duración no registrada",
   "stats.avgOver_one": "media/día en {n} día",
-  "stats.avgOver_other": "media/día en {n} días"
+  "stats.avgOver_other": "media/día en {n} días",
+  "feed.titleBottle": "Biberón",
+  "feed.titleEditBottle": "Editar biberón"
 }

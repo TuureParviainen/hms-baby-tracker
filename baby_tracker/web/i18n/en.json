@@ -380,5 +380,7 @@
   "feed.endsAtFuture": "Ends {time} (in the future)",
   "feed.noLength": "Length not recorded",
   "stats.avgOver_one": "avg/day over {n} day",
-  "stats.avgOver_other": "avg/day over {n} days"
+  "stats.avgOver_other": "avg/day over {n} days",
+  "feed.titleBottle": "Bottle",
+  "feed.titleEditBottle": "Edit bottle"
 }
