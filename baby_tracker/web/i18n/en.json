@@ -323,7 +323,6 @@
   "feed.longWarn": "Long feed, check it",
   "feed.amount": "Amount",
   "feed.optional": "optional",
-  "feed.minPlaceholder": "min",
   "feed.pickSide": "Pick a side",
   "feed.save": "Save",
   "feed.saveMin": "Save · {min} min",

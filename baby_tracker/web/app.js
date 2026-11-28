@@ -1061,9 +1061,19 @@
     if (opt.payload.event_subtype) payload.event_subtype = opt.payload.event_subtype;
     if (noteVal) payload.note = noteVal;
     if (iso) payload.logged_at = iso;
-    if (window.BTFeed) {
-      var extra = window.BTFeed.manualExtras(payload);
-      Object.keys(extra).forEach(function (k) { payload[k] = extra[k]; });
+    // Breast feeds and pumps backfill through the same sheet as the tiles
+    // (side, start, duration, ml), starting at the time picked here.
+    var sheetable = (payload.event_type === "feed" && payload.event_subtype === "breast") ||
+                    payload.event_type === "pump";
+    if (sheetable && window.BTFeed) {
+      window.BTFeed.openNew(payload, null, {
+        startMs: iso ? new Date(iso).getTime() : null, note: noteVal, backfill: true,
+        onSaved: function () {
+          document.getElementById("manual-note").value = "";
+          document.getElementById("manual-time").value = nowLocalInput();
+        },
+      });
+      return;
     }
     apiPost("api/event", payload)
       .then(function () {

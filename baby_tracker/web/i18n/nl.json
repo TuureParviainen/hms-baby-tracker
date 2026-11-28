@@ -323,7 +323,6 @@
   "feed.longWarn": "Lange voeding, controleer",
   "feed.amount": "Hoeveelheid",
   "feed.optional": "optioneel",
-  "feed.minPlaceholder": "min",
   "feed.pickSide": "Kies een kant",
   "feed.save": "Opslaan",
   "feed.saveMin": "Opslaan · {min} min",

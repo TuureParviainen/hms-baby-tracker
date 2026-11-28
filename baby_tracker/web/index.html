@@ -119,14 +119,6 @@
             <select id="manual-type" data-i18n-aria="manual.typeAria" aria-label="Event type"></select>
             <input type="datetime-local" id="manual-time" data-i18n-aria="manual.whenAria" aria-label="When it happened" />
           </div>
-          <div class="manual-row manual-feed" id="manual-feed" hidden>
-            <div class="seg" role="group" data-i18n-aria="feed.sideAria" aria-label="Side">
-              <button type="button" class="seg-btn" data-side="L" aria-pressed="false" data-i18n="feed.sideL">Left</button>
-              <button type="button" class="seg-btn" data-side="R" aria-pressed="false" data-i18n="feed.sideR">Right</button>
-            </div>
-            <input type="number" id="manual-min" min="0" max="600" inputmode="numeric" data-i18n-placeholder="feed.minPlaceholder" placeholder="min" />
-            <input type="number" id="manual-ml" min="0" inputmode="numeric" placeholder="ml" hidden />
-          </div>
           <div class="manual-row">
             <input type="text" id="manual-note" data-i18n-placeholder="manual.notePlaceholder" placeholder="Note (optional)" autocomplete="off" />
             <button class="btn-save" id="manual-add" data-i18n="manual.add">Add</button>
