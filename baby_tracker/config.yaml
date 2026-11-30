@@ -3,8 +3,8 @@
 # never touch the live entities, the Baby Remote or phone notifications.
 # Option defaults mirror the production install (2026-11-28); the AI summary
 # stays off here because it needs the API key (add it in the test app if wanted).
-name: Baby Tracker (Test)
-version: "2026.5.4-t4"
+name: Baby Tracker (Fork)
+version: "2026.5.4-t5"
 slug: baby_tracker_test
 description: Track feeds, diapers, sleep, pumping and more — with an Ingress web UI, an ESP32 button remote over MQTT, and native Home Assistant entities.
 url: https://github.com/hms-homelab/hms-baby-tracker
@@ -20,7 +20,7 @@ init: false
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:baby-face-outline
-panel_title: Baby Test
+panel_title: Baby
 hassio_api: true
 homeassistant_api: false
 map:
