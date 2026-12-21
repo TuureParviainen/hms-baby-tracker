@@ -14,10 +14,6 @@
 
 set -e
 
-# Test instance: the Dockerfile ENV does not reach this s6 script under HAOS,
-# so force the MQTT kill switch here (python inherits it via exec below).
-export MQTT_ENABLED=0
-
 # Whether the Supervisor injected our API token (needed for MQTT auto-discovery
 # below and for phone notifications via the core notify proxy). Never print the
 # token itself. Accept the legacy HASSIO_TOKEN name too (some Supervisor
@@ -48,7 +44,7 @@ if [ ! -f /data/baby.db ] && [ -f /share/baby_seed.db ]; then
 fi
 
 if [ "${MQTT_ENABLED:-1}" = "0" ]; then
-    echo "[baby-tracker] MQTT: disabled by MQTT_ENABLED=0 (test instance) - bridge off"
+    echo "[baby-tracker] MQTT: disabled by MQTT_ENABLED=0 - bridge off"
 elif [ -n "${SUPERVISOR_TOKEN:-}" ] && bashio::services.available "mqtt" 2>/dev/null; then
     # PRIMARY: broker supplied by the Supervisor (Mosquitto add-on, etc.)
     export MQTT_HOST="$(bashio::services mqtt 'host' 2>/dev/null)"

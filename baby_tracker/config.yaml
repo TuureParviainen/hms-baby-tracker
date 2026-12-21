@@ -1,10 +1,12 @@
-# TEST INSTANCE (fork branch test-instance): runs next to the production
-# Baby Tracker with its own /data, no MQTT and no Home Assistant API, so it can
-# never touch the live entities, the Baby Remote or phone notifications.
+# FORK BUILD (branch test-instance): the Baby Tracker in daily use. Own /data
+# (SQLite), no Home Assistant API. MQTT is ON since 2026.5.4-t6 (SDD-009): the
+# Supervisor-provided broker feeds the HA sensors (Last Feed / Diaper / Poop)
+# that HA's feed, diaper and no-poop reminder automations run on. The original
+# Baby Tracker app must stay stopped (it uses the same MQTT entity ids).
 # Option defaults mirror the production install (2026-11-28); the AI summary
 # stays off here because it needs the API key (add it in the test app if wanted).
 name: Baby Tracker (Fork)
-version: "2026.5.4-t5"
+version: "2026.5.4-t6"
 slug: baby_tracker_test
 description: Track feeds, diapers, sleep, pumping and more — with an Ingress web UI, an ESP32 button remote over MQTT, and native Home Assistant entities.
 url: https://github.com/hms-homelab/hms-baby-tracker
@@ -23,6 +25,8 @@ panel_icon: mdi:baby-face-outline
 panel_title: Baby
 hassio_api: true
 homeassistant_api: false
+services:
+  - mqtt:want
 map:
   - addon_config:rw
   - share:ro
