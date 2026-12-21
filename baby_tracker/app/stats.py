@@ -27,6 +27,22 @@ def _epoch_ms(iso: str) -> float:
     return _parse(iso).timestamp() * 1000.0
 
 
+POOP_SUBTYPES = ("poop", "both")
+
+
+def last_poop(rows: list[dict]) -> tuple[str | None, str | None]:
+    """(logged_at, subtype) of the newest poop/both diaper, or (None, None).
+
+    Picks by timestamp, not list order, so it is correct for any row order."""
+    best = None
+    for r in rows:
+        if r.get("event_type") == "diaper" and r.get("event_subtype") in POOP_SUBTYPES \
+                and r.get("logged_at"):
+            if best is None or _parse(r["logged_at"]) > _parse(best["logged_at"]):
+                best = r
+    return (best["logged_at"], best["event_subtype"]) if best else (None, None)
+
+
 def compute(rows: list[dict], timezone: str = "America/New_York",
             now: dt.datetime | None = None) -> dict:
     """`rows` ordered most-recent-first (logged_at DESC). Mirrors the n8n JS."""
@@ -66,6 +82,10 @@ def compute(rows: list[dict], timezone: str = "America/New_York",
         last_diaper_type = last_diaper.get("event_subtype") or None
         last_diaper_at = last_diaper["logged_at"]
 
+    # Last dirty diaper (poop or both) — feeds the "no poop in 24 h" check in HA,
+    # so it is NOT limited to today, and pee/change rows never count.
+    last_poop_at, last_poop_type = last_poop(rows)
+
     latest_sleep = first_of("sleep")
     is_sleeping = bool(latest_sleep and latest_sleep.get("event_subtype") == "start")
 
@@ -89,6 +109,8 @@ def compute(rows: list[dict], timezone: str = "America/New_York",
         "last_diaper_min": last_diaper_min,
         "last_diaper_type": last_diaper_type,
         "last_diaper_at": last_diaper_at,
+        "last_poop_at": last_poop_at,
+        "last_poop_type": last_poop_type,
         "feeds_today": len(feeds_today),
         "diapers_today": len(diapers_today),
         "sleep_total_today": f"{sleep_min // 60}h {sleep_min % 60}m",

@@ -73,6 +73,7 @@ DEVICE = {
 SENSORS = [
     ("last_feed", "Last Feed", "{% if value_json.last_feed_at %}{{ value_json.last_feed_at }}{% endif %}", None, "timestamp"),
     ("last_diaper", "Last Diaper", "{% if value_json.last_diaper_at %}{{ value_json.last_diaper_at }}{% endif %}", None, "timestamp"),
+    ("last_poop", "Last Poop", "{% if value_json.last_poop_at %}{{ value_json.last_poop_at }}{% endif %}", None, "timestamp"),
     ("last_sleep", "Last Sleep", "{% if value_json.last_sleep_at %}{{ value_json.last_sleep_at }}{% endif %}", None, "timestamp"),
     ("feeds_today", "Feeds Today", "{{ value_json.feeds_today }}", None, None),
     ("diapers_today", "Diapers Today", "{{ value_json.diapers_today }}", None, None),
@@ -81,6 +82,14 @@ SENSORS = [
     ("get_ready", "Get Ready", "{{ value_json.checklist_done }}/{{ value_json.checklist_total }}", None, None),
     ("supplies_low", "Low Supplies", "{{ value_json.supplies_low }}", None, None),
 ]
+
+# Timestamp sensors that also carry the event's subtype as a `type` attribute
+# (breast/bottle, pee/poop/both), so HA alerts can say what was logged last.
+SENSOR_TYPE_ATTR = {
+    "last_feed": "last_feed_type",
+    "last_diaper": "last_diaper_type",
+    "last_poop": "last_poop_type",
+}
 
 # (object_id, friendly name, event_type, event_subtype)
 BUTTONS = [
@@ -374,6 +383,11 @@ class MqttBridge:
                 cfg["unit_of_measurement"] = unit
             if device_class:
                 cfg["device_class"] = device_class
+            if oid in SENSOR_TYPE_ATTR:
+                key = SENSOR_TYPE_ATTR[oid]
+                cfg["json_attributes_topic"] = STATE_TOPIC
+                cfg["json_attributes_template"] = (
+                    '{"type": {{ (value_json.%s | default(none)) | tojson }}}' % key)
             await c.publish(f"{DISCOVERY_PREFIX}/sensor/baby_tracker/{oid}/config",
                             json.dumps(cfg), qos=1, retain=True)
         # binary_sensor: sleeping

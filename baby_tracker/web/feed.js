@@ -7,8 +7,10 @@
  * with start = now - your usual duration, so saving right after a feed is one
  * tap.
  *
- * "Start now" saves an open breast feed (side, no duration). The Breast tile
- * then shows a running "L 07:32" chip; tapping it opens the sheet in stop mode.
+ * "Start now" saves an open breast feed (side, no duration) or an open bottle
+ * (no side; the ml is set when it is stopped). The Breast / Bottle tile then
+ * shows a running "L 07:32" / "07:32" chip; tapping it opens the sheet in stop
+ * mode.
  *
  * Loaded before app.js; it only touches window.BT (helpers app.js exposes)
  * at call time, never at load.
@@ -22,6 +24,7 @@
   var MAX_MIN = 90, WARN_MIN = 60;
   var SIDE_MEMORY_H = 6;    // older than this: don't guess the side
   var TOAST_MS = 6000;
+  var CAN_RUN = { breast: true, bottle: true };   // kinds with "Start now"
 
   var st = null;            // the open sheet's state
   var last = null;          // /api/feed/last
@@ -101,7 +104,7 @@
     // A new feed needs a side; editing an old untagged row may keep it blank.
     var ok = !!st.side || st.mode === "edit" || st.kind === "bottle";
     $("fs-save").disabled = !ok;
-    $("fs-startnow").disabled = !st.side;
+    $("fs-startnow").disabled = !st.side && st.kind !== "bottle";
     $("fs-save").textContent = ok ? saveLabel() : t("feed.pickSide");
   }
   function saveLabel() {
@@ -140,7 +143,7 @@
     $("fs-hint").textContent = st.hint || "";
     $("fs-hint").hidden = !st.hint;
     $("fs-note").value = st.note || "";
-    $("fs-startnow").hidden = !(st.kind === "breast" && st.mode === "new" && !st.backfill);
+    $("fs-startnow").hidden = !(CAN_RUN[st.kind] && st.mode === "new" && !st.backfill);
     $("fs-delete").hidden = st.mode === "new";
     $("toast").hidden = true;   // never cover the sheet's Save button
     $("fs-backdrop").hidden = false;
@@ -211,7 +214,7 @@
     }
     var kind = payload.event_type === "pump" ? "pump"
       : payload.event_subtype === "bottle" ? "bottle" : "breast";
-    var running = !opts.backfill && kind === "breast" && last && last.running && last.running[0];
+    var running = !opts.backfill && CAN_RUN[kind] && runningOf(kind);
     if (running) { openStop(running); return; }
     var h = lastHint(kind);
     var side = null;
@@ -232,20 +235,37 @@
 
   function openStop(r) {
     var started = new Date(r.logged_at).getTime();
-    open({ mode: "stop", kind: "breast", id: r.id, side: r.side,
-           before: { logged_at: r.logged_at, side: r.side, duration_min: null, running: true },
-           row: { event_type: "feed", event_subtype: "breast", note: r.note || null,
-                  logged_at: r.logged_at, side: r.side },
-           dur: clampDur((Date.now() - started) / 60000), ml: null,
+    var kind = r.kind === "bottle" ? "bottle" : "breast";
+    var isBottle = kind === "bottle";
+    var ml = null;
+    if (isBottle) {   // the amount is known at the end: offer the usual one
+      ml = r.ml !== null && r.ml !== undefined ? r.ml : null;
+      var lm = recall("bt_ml_bottle");
+      if (ml === null && lm !== null && lm !== "") ml = +lm;
+    }
+    open({ mode: "stop", kind: kind, id: r.id, side: isBottle ? null : r.side,
+           before: { logged_at: r.logged_at, side: isBottle ? null : r.side, duration_min: null,
+                     running: true, value: isBottle ? (r.ml === undefined ? null : r.ml) : undefined,
+                     value_unit: isBottle ? (r.ml !== null && r.ml !== undefined ? "ml" : null) : undefined },
+           row: { event_type: "feed", event_subtype: kind, note: r.note || null,
+                  logged_at: r.logged_at, side: isBottle ? null : r.side },
+           dur: clampDur((Date.now() - started) / 60000), ml: ml,
            startMs: started,
-           hint: t("feed.runningSince", { side: sideWord(r.side), time: fmtClock(started) }),
+           hint: isBottle ? t("feed.runningSinceBottle", { time: fmtClock(started) })
+             : t("feed.runningSince", { side: sideWord(r.side), time: fmtClock(started) }),
            note: "" });
+  }
+  function runningOf(kind) {
+    var rs = (last && last.running) || [];
+    for (var i = 0; i < rs.length; i++) if ((rs[i].kind || "breast") === kind) return rs[i];
+    return null;
   }
 
   function openEdit(e) {
     if (e.event_type === "feed" && e.running && (e.duration_min === null || e.duration_min === undefined) &&
         Date.now() - new Date(e.logged_at).getTime() < 3 * 3600000) {
-      openStop({ id: e.id, side: e.side, logged_at: e.logged_at, note: e.note });
+      openStop({ id: e.id, kind: e.event_subtype, side: e.side, logged_at: e.logged_at, note: e.note,
+                 ml: e.value_unit === "ml" ? e.value : null });
       return;
     }
     var started = new Date(e.logged_at).getTime();
@@ -329,13 +349,20 @@
   }
 
   function startNow() {
-    if (!st || !st.side || st.kind !== "breast") return;
+    if (!st || !CAN_RUN[st.kind]) return;
+    var isBottle = st.kind === "bottle";
+    if (!isBottle && !st.side) return;
     var side = st.side, note = $("fs-note").value.trim();
+    var body = { event_type: "feed", event_subtype: st.kind, running: true, note: note || null };
+    if (isBottle) {
+      if (st.ml !== null && st.ml !== undefined) { body.value = st.ml; body.value_unit = "ml"; }
+    } else {
+      body.side = side;
+    }
     close();
-    BT().apiPost("api/event", { event_type: "feed", event_subtype: "breast", side: side,
-                                running: true, note: note || null })
+    BT().apiPost("api/event", body)
       .then(function (res) {
-        toast(t("feed.startedToast", { side: sideWord(side) }),
+        toast(isBottle ? t("feed.startedToastBottle") : t("feed.startedToast", { side: sideWord(side) }),
               function () { return BT().apiDelete("api/event/" + res.event.id); });
         return BT().refresh();
       })
@@ -361,10 +388,13 @@
 
   // --- running chip on the Breast tile ----------------------------------------
   function paintChip() {
-    var tile = document.querySelector('[data-sheet="breast"]');
+    for (var kind in CAN_RUN) paintChipFor(kind);
+  }
+  function paintChipFor(kind) {
+    var tile = document.querySelector('[data-sheet="' + kind + '"]');
     if (!tile) return;
     var chip = tile.querySelector(".tile-chip");
-    var r = last && last.running && last.running[0];
+    var r = runningOf(kind);
     if (!r) { if (chip) chip.remove(); tile.classList.remove("running"); return; }
     if (!chip) {
       chip = document.createElement("span");
@@ -372,7 +402,8 @@
       tile.appendChild(chip);
     }
     tile.classList.add("running");
-    chip.textContent = "⏱ " + r.side + " " + mmss(Date.now() - new Date(r.logged_at).getTime());
+    var ago = mmss(Date.now() - new Date(r.logged_at).getTime());
+    chip.textContent = "⏱ " + (kind === "bottle" || !r.side ? "" : r.side + " ") + ago;
   }
   function onRefresh() {
     BT().apiGet("api/feed/last").then(function (d) {
