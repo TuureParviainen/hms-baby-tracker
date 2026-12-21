@@ -110,3 +110,48 @@ def test_entries_shape():
             "id", "event_type", "event_subtype", "note", "logged_at", "time",
             "value", "value_unit", "reminder_id", "side", "duration_min", "running"
         }
+
+
+# --- last poop (SDD-009): feeds HA's "no poop in 24 h" alert -------------------
+
+def _diaper(i, sub, minutes):
+    return {"id": i, "event_type": "diaper", "event_subtype": sub,
+            "note": None, "logged_at": _ago(minutes)}
+
+
+def test_last_poop_none_without_diapers():
+    s = compute([], TZ, NOW)["stats"]
+    assert s["last_poop_at"] is None and s["last_poop_type"] is None
+
+
+def test_last_poop_ignores_pee_and_change():
+    rows = [_diaper(2, "pee", 10), _diaper(1, "change", 20)]
+    s = compute(rows, TZ, NOW)["stats"]
+    assert s["last_poop_at"] is None and s["last_poop_type"] is None
+    # the general last-diaper fields are unchanged (regression)
+    assert s["last_diaper_type"] == "pee" and s["last_diaper_min"] == 10
+
+
+def test_last_poop_skips_newer_pee():
+    rows = [_diaper(2, "pee", 30), _diaper(1, "poop", 90)]
+    s = compute(rows, TZ, NOW)["stats"]
+    assert s["last_poop_at"] == _ago(90) and s["last_poop_type"] == "poop"
+    assert s["last_diaper_type"] == "pee"
+
+
+def test_last_poop_prefers_newest_of_poop_and_both():
+    rows = [_diaper(3, "both", 60), _diaper(2, "poop", 120)]
+    s = compute(rows, TZ, NOW)["stats"]
+    assert s["last_poop_at"] == _ago(60) and s["last_poop_type"] == "both"
+
+
+def test_last_poop_not_limited_to_today():
+    rows = [_diaper(2, "pee", 5), _diaper(1, "poop", 60 * 30)]   # 30 h ago
+    s = compute(rows, TZ, NOW)["stats"]
+    assert s["last_poop_at"] == _ago(60 * 30) and s["last_poop_type"] == "poop"
+
+
+def test_last_poop_helper_ignores_row_order():
+    from app.stats import last_poop
+    rows = [_diaper(1, "poop", 300), _diaper(2, "both", 100)]   # oldest first
+    assert last_poop(rows) == (_ago(100), "both")

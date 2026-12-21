@@ -27,7 +27,7 @@ _UNSET = object()
 # Every event SELECT reads the same columns (one list, both backends).
 # side/duration_min: breast/pump side ("L"/"R") and minutes. A pump amount
 # rides on the generic value/value_unit pair ("ml"), like growth readings.
-# running: 1 only for a breast feed started with "Start now" and not stopped yet.
+# running: 1 only for a breast or bottle feed started with "Start now" and not stopped yet.
 EVENT_COLS = ("id, event_type, event_subtype, note, logged_at, value, value_unit, "
               "reminder_id, side, duration_min, running")
 

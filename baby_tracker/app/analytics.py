@@ -16,6 +16,7 @@ TYPES = ("feed", "pump", "sleep", "diaper")
 # A feed started from the sheet's "Start now" with no duration yet counts as
 # running for at most this long; older open rows are treated as untagged taps.
 OPEN_FEED_MAX = dt.timedelta(hours=3)
+RUNNING_FEED_SUBTYPES = ("breast", "bottle")
 # Sleep without an end older than this is a forgotten "sleep end"; cap it.
 OPEN_SLEEP_MAX = dt.timedelta(hours=14)
 
@@ -105,7 +106,8 @@ def build(rows: list[dict], tz_name: str, view: str, date: dt.date,
             continue
         dur = r.get("duration_min")
         ml = r.get("value") if (r.get("value_unit") or "").lower() == "ml" else None
-        timed_bottle = et == "feed" and sub == "bottle" and dur is not None
+        # A bottle is drawn once it has a length, or while it runs ("Start now").
+        timed_bottle = et == "feed" and sub == "bottle" and (dur is not None or r.get("running"))
         if (et == "feed" and sub == "breast") or et == "pump" or timed_bottle:
             if dur is not None:
                 end, is_open = t + dt.timedelta(minutes=float(dur)), False
@@ -221,15 +223,18 @@ def last_feeds(rows: list[dict], now: dt.datetime | None = None) -> dict:
     last_pump = next((r for r in evs if r["event_type"] == "pump"), None)
     last_bottle = next((r for r in evs if r["event_type"] == "feed"
                         and r.get("event_subtype") == "bottle"), None)
-    running = [r for r in evs if r["event_type"] == "feed" and r.get("event_subtype") == "breast"
+    # "Start now" feeds still open: breast (with a side) or bottle (no side).
+    running = [r for r in evs if r["event_type"] == "feed"
+               and r.get("event_subtype") in RUNNING_FEED_SUBTYPES
                and r.get("running") and r.get("duration_min") is None
                and now - _parse(r["logged_at"]) <= OPEN_FEED_MAX]
 
     def slim(r):
         if not r:
             return None
-        return {"id": r["id"], "side": r.get("side") or {"left": "L", "right": "R"}.get(
-                    r.get("event_subtype") or ""), "logged_at": r["logged_at"],
+        side = r.get("side") or {"left": "L", "right": "R"}.get(r.get("event_subtype") or "")
+        return {"id": r["id"], "kind": r.get("event_subtype"), "side": side,
+                "logged_at": r["logged_at"],
                 "duration_min": r.get("duration_min"),
                 "ml": r.get("value") if (r.get("value_unit") or "").lower() == "ml" else None}
 

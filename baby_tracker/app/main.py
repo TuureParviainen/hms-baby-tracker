@@ -28,7 +28,7 @@ from .config import Config
 from .db import Database, EXPORT_TABLES, default_checklist
 from .mqtt import MqttBridge
 from .scheduler import Reminders
-from .stats import compute
+from .stats import compute, last_poop
 from .timefmt import normalize as normalize_time_format
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -193,6 +193,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         """Event stats (baby/state) enriched with cross-tab roll-up counts so the
         new HA discovery sensors (contractions, get-ready, low supplies) work."""
         stats = compute(await db.recent(200), cfg.timezone)["stats"]
+        # The 200-row window is about a week; a poop older than that must still
+        # be reported (not "never"), or HA's no-poop alert would lose its date.
+        if not stats.get("last_poop_at"):
+            stats["last_poop_at"], stats["last_poop_type"] = last_poop(
+                await db.events_of_types(("diaper",)))
         items = await db.list_checklist()
         sups = supplies.annotate_list(await db.list_supplies())
         stats["checklist_done"] = sum(1 for i in items if i["done"])

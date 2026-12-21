@@ -329,6 +329,8 @@
   "feed.stopSave": "Terminar · {min} min",
   "feed.startNow": "▶ Empezar ya",
   "feed.startedToast": "{side} empezado",
+  "feed.startedToastBottle": "Biberón empezado",
+  "feed.runningSinceBottle": "Biberón en curso desde {time}",
   "feed.running": "en curso",
   "feed.runningSince": "{side} en curso desde {time}",
   "feed.lastHint": "Último: {side}, hace {ago}",

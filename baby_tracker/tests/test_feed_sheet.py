@@ -329,3 +329,64 @@ def test_timed_bottle_counts_as_fed_time_not_untagged():
     assert k["bottle_feeds"] == 2 and k["bottle_ml"] == 210
     assert k["feed_min"] == 20 and k["untagged_feeds"] == 0
     assert [i["sub"] for i in out["intervals"]] == ["bottle"]
+
+
+# --- bottle "Start now" (running bottle) -------------------------------------
+
+def test_running_bottle_then_stop_with_ml(client):
+    ev = client.post("/api/event", json={"event_type": "feed", "event_subtype": "bottle",
+                                         "running": True}).json()["event"]
+    assert ev["running"] == 1 and ev["side"] is None and ev["duration_min"] is None
+    running = client.get("/api/feed/last").json()["running"]
+    assert [(r["id"], r["kind"], r["side"]) for r in running] == [(ev["id"], "bottle", None)]
+    row = client.patch(f"/api/event/{ev['id']}", json={"duration_min": 12, "value": 90,
+                                                       "value_unit": "ml"}).json()["event"]
+    assert row["duration_min"] == 12.0 and row["value"] == 90 and row["value_unit"] == "ml"
+    assert not row["running"]
+    last = client.get("/api/feed/last").json()
+    assert last["running"] == [] and last["bottle"]["ml"] == 90
+
+
+def test_running_breast_and_bottle_are_both_listed_with_kind(client):
+    b = client.post("/api/event", json={"event_type": "feed", "event_subtype": "breast",
+                                        "side": "L", "running": True}).json()["event"]
+    o = client.post("/api/event", json={"event_type": "feed", "event_subtype": "bottle",
+                                        "running": True}).json()["event"]
+    kinds = {r["id"]: (r["kind"], r["side"]) for r in client.get("/api/feed/last").json()["running"]}
+    assert kinds == {b["id"]: ("breast", "L"), o["id"]: ("bottle", None)}
+
+
+def test_running_flag_dropped_for_timed_bottle_and_other_types(client):
+    timed = client.post("/api/event", json={"event_type": "feed", "event_subtype": "bottle",
+                                            "duration_min": 10, "running": True}).json()["event"]
+    solid = client.post("/api/event", json={"event_type": "feed", "event_subtype": "solid",
+                                            "running": True}).json()["event"]
+    bare_breast = client.post("/api/event", json={"event_type": "feed", "event_subtype": "breast",
+                                                  "running": True}).json()["event"]   # no side
+    assert not timed["running"] and not solid["running"] and not bare_breast["running"]
+    assert client.get("/api/feed/last").json()["running"] == []
+
+
+def test_last_feeds_running_bottle_expires_after_open_max():
+    now = _h(2026, 11, 2, 12)
+    fresh = dict(_ev(1, "feed", "bottle", now - dt.timedelta(minutes=20)), running=1)
+    stale = dict(_ev(2, "feed", "bottle", now - analytics.OPEN_FEED_MAX - dt.timedelta(minutes=1)),
+                 running=1)
+    timed = dict(_ev(3, "feed", "bottle", now - dt.timedelta(minutes=5), dur=10), running=1)
+    out = analytics.last_feeds([fresh, stale, timed], now)
+    assert [(r["id"], r["kind"]) for r in out["running"]] == [(1, "bottle")]
+
+
+def test_running_bottle_is_drawn_open_on_the_day_clock():
+    now = _h(2026, 11, 2, 12)
+    rows = [dict(_ev(1, "feed", "bottle", now - dt.timedelta(minutes=15)), running=1)]
+    out = analytics.build(rows, "Europe/Helsinki", "day", dt.date(2026, 11, 2), 6, now)
+    iv = [i for i in out["intervals"] if i["sub"] == "bottle"]
+    assert len(iv) == 1 and iv[0]["open"] is True
+
+
+def test_mqtt_kill_switch_env(monkeypatch):
+    monkeypatch.delenv("MQTT_ENABLED", raising=False)
+    assert Config.load().mqtt_enabled is True
+    monkeypatch.setenv("MQTT_ENABLED", "0")
+    assert Config.load().mqtt_enabled is False

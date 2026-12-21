@@ -329,6 +329,8 @@
   "feed.stopSave": "Afronden · {min} min",
   "feed.startNow": "▶ Nu starten",
   "feed.startedToast": "{side} gestart",
+  "feed.startedToastBottle": "Fles gestart",
+  "feed.runningSinceBottle": "Fles loopt sinds {time}",
   "feed.running": "bezig",
   "feed.runningSince": "{side} bezig sinds {time}",
   "feed.lastHint": "Laatst: {side}, {ago} geleden",

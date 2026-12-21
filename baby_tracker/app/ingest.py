@@ -119,9 +119,10 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
         event_subtype = await resolve_sleep_subtype(db, event_subtype)
     side = norm_side(side)
     duration_min = norm_duration(duration_min)
-    # Only a breast feed with a side and no length yet can be "running".
-    running = bool(running and event_type == "feed" and event_subtype == "breast"
-                   and side and duration_min is None)
+    # Only a feed with no length yet can be "running": a breast feed with a
+    # side, or a bottle (which has no side).
+    running = bool(running and event_type == "feed" and duration_min is None
+                   and ((event_subtype == "breast" and side) or event_subtype == "bottle"))
     if event_type == "pump":
         # Pump side lives in event_subtype (left/right) for every existing
         # consumer (sensors, reminders, remote); `side` mirrors it.
