@@ -1,5 +1,9 @@
-#!/usr/bin/env bashio
+#!/usr/bin/with-contenv bashio
 # shellcheck shell=bash
+#
+# `with-contenv`, not `env` (same fix as upstream eaab384 / 2026.6.1): s6-overlay
+# resets the environment for what it starts, so SUPERVISOR_TOKEN never reached
+# this script, and with no token there is no MQTT service lookup.
 #
 # Baby Tracker add-on entrypoint.
 #
