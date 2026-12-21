@@ -1,6 +1,6 @@
 # SDD-009: Last Poop sensor, `type` attributes, and a running bottle
 
-Status: IMPLEMENTED (fork `feat/feed-dialog-stats`, shipped in fork build 2026.5.4-t6)
+Status: IMPLEMENTED and verified in production (fork build 2026.5.4-t7, 2026-12-21)
 Baseline: fork test-instance 2026.5.4-t5 (tags `pre-reminders-2026-12-21-*`)
 
 ## 1. Problem
@@ -81,16 +81,35 @@ Result on 2026-12-21: **263 passed** (baseline 247 + 16 new).
 
 ## 6. Verification (developer checklist)
 
-- [ ] `pytest -q` green on `feat/feed-dialog-stats` and `test-instance`.
-- [ ] Local: `scratch/seed.py scratch/devdata`, run uvicorn (`MQTT_ENABLED=0`), phone-width
+- [x] `pytest -q` green on `feat/feed-dialog-stats` and `test-instance`.
+- [x] Local: `scratch/seed.py scratch/devdata`, run uvicorn (`MQTT_ENABLED=0`), phone-width
       window. Bottle → ▶ Start now → bottle tile chip ticks, Breast has none, journal says
       "running". Tap the chip → "Finish feed", "Bottle running since …", no sides, ml shown.
       Finish → "Bottle feed · N min · X ml", chip gone. Start again → Undo removes it.
       Breast Start-now still shows "⏱ L …" on the Breast tile only. No console errors.
-- [ ] In HA after updating: `sensor.baby_tracker_last_poop` exists, and its time + `type`
+- [x] In HA after updating: `sensor.baby_tracker_last_poop` exists, and its time + `type`
       attribute match the newest poop/both in the journal; `last_feed` / `last_diaper`
       carry `type` too.
-- [ ] Log a test "both" diaper → `last_poop` and `last_diaper` update within seconds;
+- [x] Log a test "both" diaper → `last_poop` and `last_diaper` update within seconds;
       delete it → both roll back.
-- [ ] A running bottle moves `last_feed` at its **start** (type `bottle`).
-- [ ] Restart the add-on → the sensors come back with the same values.
+- [x] A running bottle moves `last_feed` at its **start** (type `bottle`).
+- [x] Restart the add-on → the sensors come back with the same values.
+
+## 7. Results (2026-12-21)
+
+- Tests: 263 passed on both branches (baseline 247).
+- Local smoke (phone width): bottle Start now → chip → Finish 5 min · 90 ml; Undo; breast
+  Start now unchanged; no console errors.
+- Production: t6 started without the Supervisor token (`#!/usr/bin/env bashio` under
+  s6-overlay), so MQTT stayed off. **t7** switched run.sh to `with-contenv` (upstream
+  eaab384) → "MQTT connected to core-mosquitto:1883".
+- HA had its MQTT **discovery prefix set to `tasmota`**, so no discovery was ever seen
+  (0 MQTT entities). Changed to the default `homeassistant`; all Baby Tracker entities
+  appeared. Last Poop = 2026-12-19 04:52 UTC, type `both`, matching the journal.
+- Test "both" diaper moved Last Diaper + Last Poop within seconds; deleting it rolled
+  both back. A running bottle moved Last Feed at its start (type `bottle`). Add-on
+  restart: values unchanged.
+- HA reminder automations (outside this repo) fire Telegram + Companion push; verified
+  by trace, including the repeat-gap guard and the clear-on-log automation.
+- Rollback points: tags `pre-reminders-2026-12-21-feat` / `-test`; HA backup
+  `baby-fork-pre-t6`.
