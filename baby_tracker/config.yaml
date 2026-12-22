@@ -6,7 +6,7 @@
 # Option defaults mirror the production install (2026-11-28); the AI summary
 # stays off here because it needs the API key (add it in the test app if wanted).
 name: Baby Tracker (Fork)
-version: "2026.5.4-t7"
+version: "2026.5.4-t8"
 slug: baby_tracker_test
 description: Track feeds, diapers, sleep, pumping and more — with an Ingress web UI, an ESP32 button remote over MQTT, and native Home Assistant entities.
 url: https://github.com/hms-homelab/hms-baby-tracker
@@ -24,7 +24,7 @@ ingress_port: 8099
 panel_icon: mdi:baby-face-outline
 panel_title: Baby
 hassio_api: true
-homeassistant_api: false
+homeassistant_api: true
 services:
   - mqtt:want
 map:
@@ -55,7 +55,9 @@ options:
   summary_openai_url: ""
   summary_model: "gemini-3.8-flash"
   summary_api_key: ""
-  summary_prompt: "You are a warm, encouraging newborn-care assistant. From today's anonymized activity, write a 2-5 sentence plain-language recap for a tired parent. Notice any patterns. Gently note anything that stands out (a longer gap between feeds, fewer diapers than yesterday, a fever) without alarming, diagnosing, or giving medical advice. No names, and do not use em-dashes. Respond with only the recap."
+  summary_prompt: "You are a warm, encouraging newborn-care assistant. From the day's anonymized activity, write a 2-5 sentence plain-language recap for a tired parent. Notice any patterns. Gently note anything that stands out (a longer gap between feeds, fewer diapers than yesterday, a fever) without alarming, diagnosing, or giving medical advice. No names, and do not use em-dashes. Respond with only the recap."
+  cry_log_entity: ""
+  auto_end_sleep_min: 5
   mqtt_host: ""
   mqtt_port: 1883
   mqtt_username: ""
@@ -119,6 +121,8 @@ schema:
   summary_model: str?
   summary_api_key: password?
   summary_prompt: str?
+  cry_log_entity: str?            # HA cry-log sensor for the AI digest (SDD-011); blank = off
+  auto_end_sleep_min: int(0,60)   # feed/diaper/bath ends an open sleep N min earlier (SDD-010); 0 = off
   # MQTT broker — leave blank to auto-discover the Mosquitto add-on; set these
   # to point at an EXTERNAL broker (e.g. EMQX on another host).
   mqtt_host: str?

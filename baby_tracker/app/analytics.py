@@ -240,3 +240,138 @@ def last_feeds(rows: list[dict], now: dt.datetime | None = None) -> dict:
 
     return {"breast": slim(last_breast), "pump": slim(last_pump), "bottle": slim(last_bottle),
             "running": [slim(r) for r in running], "now_ms": _ms(now)}
+
+
+# --- AI summary digest helpers (SDD-011) --------------------------------------
+# Feeds this close together are ONE feeding: "L then R" is two rows but a single
+# feed, and a bottle top-up right after the breast belongs to it as well.
+FEED_SESSION_GAP_MIN = 30
+NIGHT_START_HOUR = 22          # night = 22:00 -> the 06:00 day start
+DIGEST_TYPES = ("feed", "pump", "sleep", "diaper", "bath", "tummy_time", "medicine")
+
+
+def _with_t(rows: list[dict]) -> list[dict]:
+    out = []
+    for r in rows:
+        try:
+            out.append({**r, "_t": _parse(r["logged_at"])})
+        except (KeyError, TypeError, ValueError):
+            continue
+    out.sort(key=lambda r: r["_t"])
+    return out
+
+
+def _ml(r: dict) -> float:
+    return float(r.get("value") or 0) if (r.get("value_unit") or "").lower() == "ml" else 0.0
+
+
+def feed_sessions(rows: list[dict], now: dt.datetime,
+                  gap_min: float = FEED_SESSION_GAP_MIN) -> list[dict]:
+    """Group feed rows (breast/bottle/solid) into feeding sessions.
+
+    A row's end is start + duration_min, `now` while it runs ("Start now", at
+    most OPEN_FEED_MAX), else its start. A row starting at most `gap_min` after
+    the current session's end joins it. Returns sessions oldest first with
+    start, end, rows, minutes (sum of row lengths), L/R minutes, ml and kinds."""
+    gap = dt.timedelta(minutes=gap_min)
+    out: list[dict] = []
+    for r in _with_t([r for r in rows if r.get("event_type") == "feed"]):
+        t, dur = r["_t"], r.get("duration_min")
+        if dur is not None:
+            end = t + dt.timedelta(minutes=float(dur))
+        elif r.get("running") and now - t <= OPEN_FEED_MAX:
+            end = max(t, now)
+        else:
+            end = t
+        minutes = (end - t).total_seconds() / 60
+        cur = out[-1] if out else None
+        if cur is None or t > cur["end"] + gap:
+            cur = {"start": t, "end": end, "rows": 0, "minutes": 0.0, "L_min": 0.0,
+                   "R_min": 0.0, "ml": 0.0, "kinds": []}
+            out.append(cur)
+        cur["end"] = max(cur["end"], end)
+        cur["rows"] += 1
+        cur["minutes"] += minutes
+        if r.get("side") in ("L", "R"):
+            cur[r["side"] + "_min"] += minutes
+        cur["ml"] += _ml(r)
+        sub = r.get("event_subtype") or "?"
+        if sub not in cur["kinds"]:
+            cur["kinds"].append(sub)
+    return out
+
+
+def _night_bounds(a: dt.datetime, b: dt.datetime, tz: ZoneInfo) -> tuple[dt.datetime, dt.datetime]:
+    """22:00 of the day that starts at `a` (local) -> the day's end `b`."""
+    la = a.astimezone(tz)
+    n = dt.datetime(la.year, la.month, la.day, NIGHT_START_HOUR, tzinfo=tz).astimezone(dt.timezone.utc)
+    return n, b
+
+
+def window_kpis(rows: list[dict], a: dt.datetime, b: dt.datetime, now: dt.datetime,
+                tz_name: str) -> dict:
+    """Aggregate numbers for one [a, b) window (b is clipped to now): feed
+    sessions, sleep, diapers, pumps and other counts. Numbers only."""
+    tz = ZoneInfo(tz_name)
+    b_eff = min(b, now)
+    na, nb = _night_bounds(a, b, tz)
+    evs = _with_t(rows)
+    inwin = [r for r in evs if a <= r["_t"] < b_eff]
+
+    def n(etype, sub=None):
+        return sum(1 for r in inwin if r["event_type"] == etype
+                   and (sub is None or r.get("event_subtype") == sub))
+
+    # Sessions are assigned to the window they START in. Feeds just before `a`
+    # are included so a session crossing the edge isn't split in two.
+    sess = [s for s in feed_sessions([r for r in evs if a - dt.timedelta(hours=3) <= r["_t"] < b_eff], now)
+            if a <= s["start"] < b_eff]
+    starts = [s["start"] for s in sess]
+    gaps = [(y - x).total_seconds() / 60 for x, y in zip(starts, starts[1:])]
+
+    sleeps = pair_sleeps([r for r in evs if r["event_type"] == "sleep"], now)
+    sleep_min = night_sleep = 0.0
+    longest = 0.0
+    n_sleeps = 0
+    for s in sleeps:
+        m = _overlap_min(s["start"], s["end"], a, b_eff)
+        if m <= 0:
+            continue
+        sleep_min += m
+        night_sleep += _overlap_min(s["start"], s["end"], max(na, a), min(nb, b_eff))
+        if a <= s["start"] < b_eff:
+            n_sleeps += 1
+            longest = max(longest, (s["end"] - s["start"]).total_seconds() / 60)
+
+    poops = [r for r in evs if r["event_type"] == "diaper"
+             and r.get("event_subtype") in ("poop", "both") and r["_t"] < b_eff]
+    last_poop_h = round((b_eff - poops[-1]["_t"]).total_seconds() / 3600, 1) if poops else None
+
+    pumps = [r for r in inwin if r["event_type"] == "pump"]
+    return {
+        "has_data": bool(inwin) or sleep_min > 0,
+        "feed_sessions": len(sess),
+        "feed_rows": n("feed"),
+        "feed_min": round(sum(s["minutes"] for s in sess)),
+        "L_min": round(sum(s["L_min"] for s in sess)),
+        "R_min": round(sum(s["R_min"] for s in sess)),
+        "bottle_ml": round(sum(s["ml"] for s in sess)),
+        "night_feed_sessions": sum(1 for s in sess if na <= s["start"] < nb),
+        "avg_feed_gap_min": round(sum(gaps) / len(gaps)) if gaps else None,
+        "longest_feed_gap_min": round(max(gaps)) if gaps else None,
+        "sleep_min": round(sleep_min),
+        "night_sleep_min": round(night_sleep),
+        "day_sleep_min": round(sleep_min - night_sleep),
+        "longest_sleep_min": round(longest),
+        "sleeps": n_sleeps,
+        "diapers": n("diaper"),
+        "diaper_pee": n("diaper", "pee"),
+        "diaper_poop": n("diaper", "poop"),
+        "diaper_both": n("diaper", "both"),
+        "hours_since_poop": last_poop_h,
+        "pumps": len(pumps),
+        "pump_ml": round(sum(_ml(r) for r in pumps)),
+        "baths": n("bath"),
+        "tummy": n("tummy_time"),
+        "medicines": n("medicine"),
+    }

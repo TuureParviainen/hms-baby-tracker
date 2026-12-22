@@ -186,6 +186,7 @@
   "time.ago": "",
   "status.logged": "Enregistré ✓",
   "status.added": "Ajouté ✓",
+  "status.sleepEnded": "Sommeil terminé {time}",
   "status.updated": "Mis à jour ✓",
   "status.deleted": "Supprimé ✓",
   "status.resetDone": "Tout effacé ✓",

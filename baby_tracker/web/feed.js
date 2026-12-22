@@ -320,7 +320,13 @@
       if (s.kind === "bottle") delete body.side;
       body.live = !s.backfill;   // a backfilled past feed never arms reminders
       req = BT().apiPost("api/event", body);
-      undo = function (row) { return BT().apiDelete("api/event/" + row.id); };
+      // Undo also removes the sleep end this feed created (SDD-010).
+      undo = function (row) {
+        var gone = BT().apiDelete("api/event/" + row.id);
+        return row.sleep_ended
+          ? gone.then(function () { return BT().apiDelete("api/event/" + row.sleep_ended.id); })
+          : gone;
+      };
     } else {
       req = BT().apiPatch("api/event/" + s.id, body);
       var before = s.before;
@@ -329,7 +335,7 @@
     close();
     req.then(function (res) {
       if (s.onSaved) s.onSaved();
-      toast(t("feed.logged", { what: summaryText(s.kind, s.side, s.dur, s.kind !== "breast" ? s.ml : null) }),
+      toast(BT().withSleepEnded(t("feed.logged", { what: summaryText(s.kind, s.side, s.dur, s.kind !== "breast" ? s.ml : null) }), res),
             function () { return undo(res.event); });
       return BT().refresh();
     }).catch(function (err) { BT().setStatus(t("err.failedLog", { msg: err.message }), true); });

@@ -186,6 +186,7 @@
   "time.ago": "atrás",
   "status.logged": "Registrado ✓",
   "status.added": "Agregado ✓",
+  "status.sleepEnded": "Sueño terminado {time}",
   "status.updated": "Actualizado ✓",
   "status.deleted": "Borrado ✓",
   "status.resetDone": "Todo borrado ✓",

@@ -30,12 +30,12 @@ def test_digest_excludes_notes_and_names(tmp_path):
         prompt = summary.build_prompt(cfg, digest)
         for leak in ("SECRETNAME", "CONFIDENTIAL", "PRIVATE", "grandma"):
             assert leak not in prompt, f"{leak} leaked into the prompt"
-        assert "Feeds today:" in prompt and "FEVER" in prompt  # numbers/labels present
+        assert "Feeding sessions:" in prompt and "FEVER" in prompt  # numbers/labels present
 
     asyncio.run(run())
 
 
-def test_digest_has_3day_trend(tmp_path):
+def test_digest_has_7day_baseline(tmp_path):
     db = _db(tmp_path)
 
     async def run():
@@ -44,9 +44,9 @@ def test_digest_has_3day_trend(tmp_path):
         await db.insert_event("feed", "bottle", None, (now - dt.timedelta(days=2)).isoformat())
         await db.insert_event("feed", "breast", None, now.isoformat())
         d = await summary.build_digest(db, Config())
-        assert len(d["days_3"]) == 3
+        assert d["baseline"] and d["baseline"]["days"] >= 1
         prompt = summary.build_prompt(Config(), d)
-        assert "Last 3 days" in prompt
+        assert "7-day avg" in prompt
 
     asyncio.run(run())
 
