@@ -160,7 +160,14 @@ async def build_digest(db, cfg, now: dt.datetime | None = None,
 def render_digest(d: dict) -> str:
     k, p, bl = d["day"], d["period"], d.get("baseline")
     # A metric never logged in the baseline days has no meaningful average.
-    vs = lambda key: f" (7-day avg {_fmt(bl[key])})" if bl and bl.get(key) else ""
+    def vs(key):
+        if not bl or not bl.get(key):
+            return ""
+        v = bl[key]
+        # Same units as the value it sits next to: sleep in h/m, minutes whole.
+        shown = _hm(round(v)) if key.endswith("sleep_min") else \
+            str(round(v)) if key.endswith("_min") else _fmt(v)
+        return f" (7-day avg {shown})"
     lines = [f"Period: {p['day']} {p['from']} to {p['to']}"
              + (" (complete day)" if p["complete"] else " (day so far)")]
 
@@ -186,7 +193,7 @@ def render_digest(d: dict) -> str:
     lines.append(f"Sleep: {_hm(k['sleep_min'])} total{vs('sleep_min')}"
                  + (" (currently sleeping)" if d.get("is_sleeping") else ""))
     if k["sleeps"]:
-        lines.append(f"Sleep detail: {k['sleeps']} sleeps, longest {_hm(k['longest_sleep_min'])}"
+        lines.append(f"Sleep detail: {k['sleeps']} sleep{'s' if k['sleeps'] != 1 else ''} started, longest {_hm(k['longest_sleep_min'])}"
                      f"{vs('longest_sleep_min')}, night (22-06) {_hm(k['night_sleep_min'])}, "
                      f"day {_hm(k['day_sleep_min'])}")
 
