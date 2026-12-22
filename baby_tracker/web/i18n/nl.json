@@ -186,6 +186,7 @@
   "time.ago": "geleden",
   "status.logged": "Gelogd ✓",
   "status.added": "Toegevoegd ✓",
+  "status.sleepEnded": "Slaap beëindigd {time}",
   "status.updated": "Bijgewerkt ✓",
   "status.deleted": "Verwijderd ✓",
   "status.resetDone": "Gewist ✓",

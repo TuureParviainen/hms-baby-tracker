@@ -954,6 +954,12 @@
   // Mirrors app/timefmt.py `clock()` (SDD-006). This is the ONE clock the SPA
   // formats itself; every other time on screen arrives pre-formatted from the
   // server, which is why 24h is an add-on option and not a per-browser toggle.
+  // A feed/diaper/bath logged during an open sleep also ended it (SDD-010):
+  // say so, with the end time, next to the normal status.
+  function withSleepEnded(msg, res) {
+    var se = res && res.event && res.event.sleep_ended;
+    return se ? msg + " · " + t("status.sleepEnded", { time: fmtClock(se.logged_at) }) : msg;
+  }
   function fmtClock(iso) {
     var d = new Date(iso);
     if (isNaN(d.getTime())) return "";
@@ -1051,7 +1057,7 @@
       setTimeout(function () { tileEl.classList.remove("pressed"); }, 150);
     }
     apiPost("api/event", payload)
-      .then(function () { setStatus(t("status.logged")); return refresh(); })
+      .then(function (res) { setStatus(withSleepEnded(t("status.logged"), res)); return refresh(); })
       .catch(function (err) { setStatus(t("err.failedLog", { msg: err.message }), true); });
   }
   function addManual() {
@@ -1080,10 +1086,10 @@
       return;
     }
     apiPost("api/event", payload)
-      .then(function () {
+      .then(function (res) {
         document.getElementById("manual-note").value = "";
         document.getElementById("manual-time").value = nowLocalInput();
-        setStatus(t("status.added")); return refresh();
+        setStatus(withSleepEnded(t("status.added"), res)); return refresh();
       })
       .catch(function (err) { setStatus(t("err.failedAdd", { msg: err.message }), true); });
   }
@@ -1814,7 +1820,7 @@
     refresh: refresh, setStatus: setStatus, visible: visible,
     toLocalInput: toLocalInput, nowLocalInput: nowLocalInput,
     isoToLocalInput: isoToLocalInput, localInputToIso: localInputToIso,
-    fmtAgo: fmtAgo,
+    fmtAgo: fmtAgo, withSleepEnded: withSleepEnded,
     manualType: function () {
       var sel = document.getElementById("manual-type");
       var o = sel ? visibleEventOptions()[sel.selectedIndex] : null;

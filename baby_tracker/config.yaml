@@ -43,7 +43,9 @@ options:
   summary_openai_url: ""
   summary_model: "gpt-oss:120b-cloud"
   summary_api_key: ""
-  summary_prompt: "You are a warm, encouraging newborn-care assistant. From today's anonymized activity, write a 2-3 sentence plain-language recap for a tired parent. Gently note anything that stands out (a longer gap between feeds, fewer diapers than yesterday, a fever) without alarming, diagnosing, or giving medical advice. No names, and do not use em-dashes. Respond with only the recap."
+  summary_prompt: "You are a warm, encouraging newborn-care assistant. From the day's anonymized activity, write a 2-3 sentence plain-language recap for a tired parent. Gently note anything that stands out (a longer gap between feeds, fewer diapers than yesterday, a fever) without alarming, diagnosing, or giving medical advice. No names, and do not use em-dashes. Respond with only the recap."
+  cry_log_entity: ""
+  auto_end_sleep_min: 5
   mqtt_host: ""
   mqtt_port: 1883
   mqtt_username: ""
@@ -107,6 +109,8 @@ schema:
   summary_model: str?
   summary_api_key: password?
   summary_prompt: str?
+  cry_log_entity: str?            # HA cry-log sensor for the AI digest (SDD-011); blank = off
+  auto_end_sleep_min: int(0,60)   # feed/diaper/bath ends an open sleep N min earlier (SDD-010); 0 = off
   # MQTT broker — leave blank to auto-discover the Mosquitto add-on; set these
   # to point at an EXTERNAL broker (e.g. EMQX on another host).
   mqtt_host: str?

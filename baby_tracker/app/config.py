@@ -29,7 +29,7 @@ OPTIONS_PATH = Path(os.environ.get("OPTIONS_PATH", "/data/options.json"))
 # Default AI daily-summary instruction (SDD-003). Pre-filled + editable; the code
 # always appends the de-identified digest, so edits change tone, not the data.
 DEFAULT_SUMMARY_PROMPT = (
-    "You are a warm, encouraging newborn-care assistant. From today's anonymized "
+    "You are a warm, encouraging newborn-care assistant. From the day's anonymized "
     "activity, write a 2-3 sentence plain-language recap for a tired parent. "
     "Gently note anything that stands out (a longer gap between feeds, fewer "
     "diapers than yesterday, a fever) without alarming, diagnosing, or giving "
@@ -98,6 +98,12 @@ class Config:
     summary_model: str = "gpt-oss:120b-cloud"
     summary_api_key: str = ""          # for anthropic/openai/gemini
     summary_prompt: str = DEFAULT_SUMMARY_PROMPT
+    # HA entity with the Frigate cry log (e.g. sensor.baby_cry_log_tonight).
+    # Blank = no crying line in the AI digest (SDD-011). Needs homeassistant_api.
+    cry_log_entity: str = ""
+    # Logging a feed/diaper/bath while a sleep is open ends that sleep this many
+    # minutes before the event (SDD-010). 0 = off.
+    auto_end_sleep_min: int = 5
     # storage
     data_dir: Path = Path(os.environ.get("DATA_DIR", "/data"))
     database_url: str | None = None  # optional external Postgres (unused in v1 SQLite path)
@@ -162,6 +168,9 @@ class Config:
             summary_prompt=(opts.get("summary_prompt") or env.get("SUMMARY_PROMPT")
                             or DEFAULT_SUMMARY_PROMPT),
             data_dir=Path(env.get("DATA_DIR", "/data")),
+            cry_log_entity=str(opts.get("cry_log_entity") or env.get("CRY_LOG_ENTITY") or "").strip(),
+            auto_end_sleep_min=max(0, min(60, int(opts.get("auto_end_sleep_min",
+                                                          env.get("AUTO_END_SLEEP_MIN", 5))))),
             database_url=opts.get("database_url") or env.get("DATABASE_URL") or None,
             # Supervisor service (env vars exported by run.sh) is PRIMARY; the
             # mqtt_host option is the FALLBACK for an external broker (e.g. EMQX).

@@ -358,12 +358,16 @@ def test_device_lang_resolves_auto_to_english():
 
 def _digest() -> dict:
     """Minimal digest shaped like summary.build_digest()'s output."""
-    return {
-        "feeds_by": {"bottle": 4}, "feeds_today": 4, "avg_feed_gap_min": 180,
-        "diapers_today": 6, "sleep_today": "3h 12m", "is_sleeping": False,
-        "pumps_today": 2, "baths_today": 1, "tummy_today": 3, "medicines_today": 0,
-        "contractions_today": 0, "last_temp": None, "growth": {}, "days_3": [],
-    }
+    k = {key: 0 for key in (
+        "feed_sessions", "feed_rows", "feed_min", "L_min", "R_min", "bottle_ml",
+        "night_feed_sessions", "sleep_min", "night_sleep_min", "day_sleep_min",
+        "longest_sleep_min", "sleeps", "diapers", "diaper_pee", "diaper_poop",
+        "diaper_both", "pumps", "pump_ml", "baths", "tummy", "medicines")}
+    k.update(feed_sessions=4, feed_rows=4, diapers=6, avg_feed_gap_min=180,
+             longest_feed_gap_min=200, hours_since_poop=None, has_data=True)
+    return {"period": {"day": "Mon 21.12.", "complete": True, "from": "06:00", "to": "06:00"},
+            "day": k, "baseline": None, "is_sleeping": False, "crying": None,
+            "last_temp": None, "growth": {}}
 
 
 def test_summary_prompt_is_unchanged_for_english():

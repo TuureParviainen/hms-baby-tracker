@@ -186,6 +186,7 @@
   "time.ago": "ago",
   "status.logged": "Logged ✓",
   "status.added": "Added ✓",
+  "status.sleepEnded": "Sleep ended {time}",
   "status.updated": "Updated ✓",
   "status.deleted": "Deleted ✓",
   "status.resetDone": "Reset done ✓",

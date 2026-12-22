@@ -347,7 +347,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # Fire the stored event on MQTT (`baby/event`) so HA automations can
         # trigger on it and notify phones — for every source (web UI, app REST,
         # or the remote).
-        await mqtt.publish_event({**row, "source": source})
+        # A feed/diaper/bath during an open sleep closed it (SDD-010): announce the
+        # sleep end as its own event first, so it reads in order on `baby/event`.
+        if row.get("sleep_ended"):
+            await mqtt.publish_event({**row["sleep_ended"], "source": "auto"})
+            log.info("event[auto] sleep/end -> #%s (before %s)", row["sleep_ended"]["id"], event_type)
+        await mqtt.publish_event({**{k: v for k, v in row.items() if k != "sleep_ended"},
+                                  "source": source})
         # Server-side fever alert: a LIVE temperature at/above the threshold fires
         # on the unified baby/alert bus (mirrors the UI's fever badge).
         if logged_at is None and event_type == "temperature" and value is not None:
@@ -625,6 +631,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             "cap": cfg.summary_daily_cap,
             "can_generate": cfg.summary_enabled and used < cfg.summary_daily_cap,
         }
+
+    @app.get("/api/summary/digest")
+    async def get_summary_digest(complete: bool = True):
+        """Dry run (SDD-011): the exact de-identified text an AI summary would be
+        given, without calling the provider or using the daily cap.
+        `complete=true` = the auto run's finished 06->06 day; false = today so far."""
+        d = await summary.build_digest(db, cfg, complete=complete)
+        return {"digest": d, "text": summary.render_digest(d)}
 
     @app.post("/api/summary")
     async def post_summary():

@@ -69,6 +69,40 @@ async def resolve_sleep_subtype(db, event_subtype: str | None) -> str:
     return "end" if (latest and latest.get("event_subtype") == "start") else "start"
 
 
+# Logging one of these while a sleep is open means the baby is awake: close the
+# sleep a few minutes before it (SDD-010). Pump is the parent's, so it isn't here.
+AUTO_END_SLEEP_TYPES = ("feed", "diaper", "bath")
+
+
+async def auto_end_sleep(db, cfg, event_type: str, when: dt.datetime) -> dict | None:
+    """Insert a sleep 'end' before a feed/diaper/bath logged during an open sleep.
+
+    Only when the NEWEST sleep row is a start that began before `when`, so a
+    backfilled event from before the current sleep (or any event while awake)
+    changes nothing. The end goes `auto_end_sleep_min` before the event, or at
+    the event itself when the sleep is shorter than that. Returns the new row.
+    """
+    minutes = int(getattr(cfg, "auto_end_sleep_min", 5) or 0)
+    if event_type not in AUTO_END_SLEEP_TYPES or minutes <= 0:
+        return None
+    latest = await db.latest_of_type("sleep")
+    if not latest or latest.get("event_subtype") != "start":
+        return None
+    start = _parse(latest["logged_at"])
+    if when <= start:
+        return None
+    end = when - dt.timedelta(minutes=minutes)
+    if end <= start:
+        end = when
+    note = f"auto: ended by {event_type}"
+    logged_at = end.astimezone(dt.timezone.utc).isoformat()
+    row_id = await db.insert_event("sleep", "end", note, logged_at)
+    title, message = format_event("sleep", "end", note, end, cfg.timezone, None, None,
+                                  getattr(cfg, "time_format", "12h"))
+    return {"id": row_id, "event_type": "sleep", "event_subtype": "end", "note": note,
+            "logged_at": logged_at, "title": title, "message": message}
+
+
 _SIDES = {"l": "L", "left": "L", "r": "R", "right": "R"}
 _PUMP_SUBTYPE = {"L": "left", "R": "right"}
 MAX_DURATION_MIN = 600
@@ -134,6 +168,7 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
     # so a row with a +02:00 offset would sort out of place among UTC rows.
     when = _parse(logged_at).astimezone(dt.timezone.utc) if logged_at else dt.datetime.now(dt.timezone.utc)
     logged_at = when.isoformat()
+    sleep_ended = await auto_end_sleep(db, cfg, event_type, when)
     title, message = format_event(event_type, event_subtype, note, when, cfg.timezone,
                                   value, value_unit,
                                   getattr(cfg, "time_format", "12h"))
@@ -155,4 +190,5 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
         "running": 1 if running else None,
         "title": title,
         "message": message,
+        "sleep_ended": sleep_ended,
     }
