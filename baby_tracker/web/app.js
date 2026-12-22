@@ -960,6 +960,15 @@
     var se = res && res.event && res.event.sleep_ended;
     return se ? msg + " · " + t("status.sleepEnded", { time: fmtClock(se.logged_at) }) : msg;
   }
+  // One-tap / manual add: refresh() clears the status line at once, so the
+  // auto sleep end gets the toast instead. Its Undo removes only the sleep end;
+  // the diaper/feed/bath that was logged stays.
+  function sleepEndedToast(res) {
+    var se = res && res.event && res.event.sleep_ended;
+    if (!se || !window.BTFeed || !window.BTFeed.toast) return;
+    window.BTFeed.toast(t("status.sleepEnded", { time: fmtClock(se.logged_at) }),
+                        function () { return apiDelete("api/event/" + se.id); });
+  }
   function fmtClock(iso) {
     var d = new Date(iso);
     if (isNaN(d.getTime())) return "";
@@ -1057,7 +1066,7 @@
       setTimeout(function () { tileEl.classList.remove("pressed"); }, 150);
     }
     apiPost("api/event", payload)
-      .then(function (res) { setStatus(withSleepEnded(t("status.logged"), res)); return refresh(); })
+      .then(function (res) { setStatus(t("status.logged")); sleepEndedToast(res); return refresh(); })
       .catch(function (err) { setStatus(t("err.failedLog", { msg: err.message }), true); });
   }
   function addManual() {
@@ -1089,7 +1098,7 @@
       .then(function (res) {
         document.getElementById("manual-note").value = "";
         document.getElementById("manual-time").value = nowLocalInput();
-        setStatus(withSleepEnded(t("status.added"), res)); return refresh();
+        setStatus(t("status.added")); sleepEndedToast(res); return refresh();
       })
       .catch(function (err) { setStatus(t("err.failedAdd", { msg: err.message }), true); });
   }

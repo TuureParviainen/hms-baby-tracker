@@ -25,7 +25,7 @@ goes through: tiles, feed sheet, manual add, MQTT buttons and the ESP32 remote.
 - **Option:** `auto_end_sleep_min`, int 0–60, default 5; 0 = off.
 - **API:** the created event carries `sleep_ended` (the new row or null). MQTT
   `baby/event` publishes the sleep end first, with `source: auto`.
-- **UI:** the status line appends "Sleep ended HH:MM". The feed sheet's toast
+- **UI:** a toast "Sleep ended HH:MM" with Undo (removes only the sleep end; the status line is cleared by refresh, so it can't carry this). The feed sheet's toast
   Undo deletes the feed **and** its auto sleep end.
 
 ## 3. Non-goals
