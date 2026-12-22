@@ -466,6 +466,6 @@
   else wire();
 
   window.BTFeed = {
-    openNew: openNew, openEdit: openEdit, onRefresh: onRefresh,
+    openNew: openNew, openEdit: openEdit, onRefresh: onRefresh, toast: toast,
   };
 })();
