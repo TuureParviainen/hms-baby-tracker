@@ -309,3 +309,17 @@ sites failed both the journal unit test and the end-to-end one.
 - The `datetime-local` pickers still round-trip a backfilled time correctly under
   both settings.
 - Existing 98 tests stay green.
+
+## 9. Follow-up (2026-12-30): the pickers follow the setting too
+
+§2.1 left the `datetime-local` pickers to the browser. In daily use that meant
+the same field read `21:30` on a phone and `09:30 PM` on a PC, and the feed sheet
+could show both styles at once.
+
+- **`web/bttime.js`, `<bt-time>`:** date · hour · minute (plus AM/PM under 12h),
+  with the wire value of the native input it replaces. Used for every time field
+  and for the From/To dates in Stats. The calendar popup is still the device's own.
+- **One client clock:** `fmtClock` in `app.js`, in the add-on's timezone (it used
+  the device's before) and without the leading zero under 12h, like the server.
+  `feed.js` and `stats.js` call it.
+- **Decimals:** temperature, growth and supply amounts accept `36,8` and `36.8`.

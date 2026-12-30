@@ -144,6 +144,9 @@ def compute(rows: list[dict], timezone: str = "America/New_York",
             "side": r.get("side"),
             "duration_min": r.get("duration_min"),
             "running": r.get("running"),
+            # Pauses (SDD-012): finished pause minutes, and since when it is paused.
+            "pause_min": r.get("pause_min"),
+            "paused_at": r.get("paused_at"),
         }
         for r in rows[:50]
     ]

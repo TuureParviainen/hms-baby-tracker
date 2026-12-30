@@ -163,7 +163,7 @@ def test_every_key_used_in_source_exists():
     """Catches a typo'd key in index.html or app.js with no JS test runner."""
     en = keys(catalog("en"))
     js = (WEB / "app.js").read_text(encoding="utf-8")
-    ed = "".join((WEB / f).read_text(encoding="utf-8") for f in ("editor.js", "feed.js", "stats.js"))
+    ed = "".join((WEB / f).read_text(encoding="utf-8") for f in ("editor.js", "bttime.js", "feed.js", "stats.js"))
     html = (WEB / "index.html").read_text(encoding="utf-8")
     used = set(re.findall(r'\bt\(\s*"([^"]+)"', js + ed))
     used |= set(re.findall(r'data-i18n(?:-placeholder|-title|-aria)?="([^"]+)"', html))
@@ -179,7 +179,7 @@ def test_no_orphaned_catalog_keys():
     """Every English key must be reachable from the SPA, the editor or Python."""
     en = keys(catalog("en"))
     blob = "".join((WEB / f).read_text(encoding="utf-8")
-                   for f in ("app.js", "editor.js", "feed.js", "stats.js", "index.html"))
+                   for f in ("app.js", "editor.js", "bttime.js", "feed.js", "stats.js", "index.html"))
     py = "".join((Path(__file__).resolve().parent.parent / "app" / f).read_text(encoding="utf-8")
                  for f in ("display.py", "scheduler.py", "i18n.py", "db.py"))
     orphans = []
@@ -385,3 +385,15 @@ def test_summary_prompt_appends_language():
     assert "Respond in French." in prompt
     # Appended, never substituted: the configured body survives intact.
     assert "do not use em-dashes" in prompt
+
+
+# --- 9. one time field (SDD-006 §9) -------------------------------------------
+
+def test_no_native_clock_inputs():
+    """Native datetime-local/time widgets follow the device, not `time_format`:
+    every time field must be a <bt-time>. Decimals are text fields read by
+    parseNum(), because type=number refuses the other decimal separator."""
+    for f in ("index.html", "app.js", "feed.js", "stats.js", "editor.js"):
+        src = (WEB / f).read_text(encoding="utf-8")
+        assert not re.search(r'type\s*=\s*"(datetime-local|time)"', src), f
+    assert "parseFloat(document" not in (WEB / "app.js").read_text(encoding="utf-8")

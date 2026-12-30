@@ -126,6 +126,21 @@ def norm_duration(minutes) -> float | None:
     return round(min(max(m, 0.0), MAX_DURATION_MIN), 1)
 
 
+def norm_pause(minutes) -> float | None:
+    """Total pause minutes, clamped like a duration; 0 or nothing is None. Kept
+    to 0.01 min, so the clock doesn't jump when a pause ends."""
+    try:
+        m = float(minutes)
+    except (TypeError, ValueError):
+        return None
+    return round(min(max(m, 0.0), MAX_DURATION_MIN), 2) or None
+
+
+def norm_utc(iso) -> str | None:
+    """An ISO time as UTC text; None when empty. ValueError when malformed."""
+    return _parse(str(iso)).astimezone(dt.timezone.utc).isoformat() if iso else None
+
+
 def _parse(iso: str) -> dt.datetime:
     d = dt.datetime.fromisoformat(iso.replace("Z", "+00:00"))
     if d.tzinfo is None:
@@ -139,7 +154,9 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
                         reminder_id: int | None = None,
                         side: str | None = None,
                         duration_min: float | None = None,
-                        running: bool = False) -> dict:
+                        running: bool = False,
+                        pause_min: float | None = None,
+                        paused_at: str | None = None) -> dict:
     """Persist an event; return the stored row + formatted title/message.
 
     `logged_at` (ISO8601) backfills a missed event at a past time; omit it for
@@ -157,6 +174,9 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
     # side, or a bottle (which has no side).
     running = bool(running and event_type == "feed" and duration_min is None
                    and ((event_subtype == "breast" and side) or event_subtype == "bottle"))
+    # Pauses (SDD-012) belong to a feed; "paused right now" only to a running one.
+    pause_min = norm_pause(pause_min) if event_type == "feed" else None
+    paused_at = norm_utc(paused_at) if running else None
     if event_type == "pump":
         # Pump side lives in event_subtype (left/right) for every existing
         # consumer (sensors, reminders, remote); `side` mirrors it.
@@ -175,7 +195,7 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
 
     row_id = await db.insert_event(event_type, event_subtype, note, logged_at,
                                    value, value_unit, reminder_id, side, duration_min,
-                                   running)
+                                   running, pause_min, paused_at)
     return {
         "id": row_id,
         "event_type": event_type,
@@ -188,6 +208,8 @@ async def create_event(db, cfg, event_type: str, event_subtype: str | None = Non
         "side": side,
         "duration_min": duration_min,
         "running": 1 if running else None,
+        "pause_min": pause_min,
+        "paused_at": paused_at,
         "title": title,
         "message": message,
         "sleep_ended": sleep_ended,

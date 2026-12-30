@@ -63,12 +63,7 @@
     if (parent) parent.appendChild(n);
     return n;
   }
-  function fmtClock(ms) {
-    try {
-      return new Intl.DateTimeFormat(loc(), { hour: "2-digit", minute: "2-digit", hour12: h12(),
-        timeZone: BT().tz() || undefined }).format(new Date(ms));
-    } catch (e) { return new Date(ms).toTimeString().slice(0, 5); }
-  }
+  function fmtClock(ms) { return BT().fmtClock(ms); }
   function fmtDay(iso, long) {
     var p = iso.split("-");
     var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], 12));
@@ -461,8 +456,10 @@
   }
   function showMark(it) {
     var s = fmtClock(it.start_ms), txt;
-    var range = it.end_ms ? s + "–" + (it.open ? t("stats.now") : fmtClock(it.end_ms)) : s;
-    var len = it.end_ms ? fmtMin((it.end_ms - it.start_ms) / 60000) : "";
+    var range = it.end_ms ? s + "–" + (it.open && !it.paused ? t("stats.now") : fmtClock(it.end_ms)) : s;
+    var len = it.end_ms ? fmtMin(it.active_min !== undefined ? it.active_min : (it.end_ms - it.start_ms) / 60000) : "";
+    var extra = window.BTFeed.pauseExtra(it.pause_min);
+    if (len && extra) len += " (" + extra + ")";
     if (it.type === "sleep") txt = "😴 " + t("stats.sleep") + " " + range + " · " + len;
     else if (it.type === "pump") txt = "🥛 " + t("journal.pump") + " " + range + (sideWord(it.side) ? " · " + sideWord(it.side) : "") +
       (len ? " · " + len : "") + (it.ml ? " · " + Math.round(it.ml) + " ml" : "");
@@ -624,6 +621,7 @@
     });
     $("st-backfill").addEventListener("click", function () { backfill(false); });
     // Jump to a date: it becomes the last day shown (custom keeps its length).
+    window.BTTime.openOnClick($("st-date"));
     $("st-date").addEventListener("change", function () {
       var v = $("st-date").value;
       if (!v) return;

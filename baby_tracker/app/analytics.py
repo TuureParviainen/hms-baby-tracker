@@ -62,6 +62,43 @@ def pair_sleeps(rows: list[dict], now: dt.datetime) -> list[dict]:
     return out
 
 
+def is_running(r: dict, now: dt.datetime) -> bool:
+    """A "Start now" feed that is still open (a pause doesn't end it)."""
+    return bool(r.get("event_type") == "feed" and r.get("event_subtype") in RUNNING_FEED_SUBTYPES
+                and r.get("running") and r.get("duration_min") is None
+                and now - _parse(r["logged_at"]) <= OPEN_FEED_MAX)
+
+
+def feed_span(r: dict, t: dt.datetime, now: dt.datetime) -> tuple[dt.datetime | None, bool, float]:
+    """(end, still open, active minutes) of a row starting at `t` (SDD-012).
+
+    `duration_min` is active time only, so the end is start + active + pauses. A
+    paused feed ends, for now, where the pause began: also once it is too old to
+    be running, because the time fed before the pause is known. End is None when
+    the length is unknown (a one-tap log, or a forgotten running feed)."""
+    pause = float(r.get("pause_min") or 0)
+    dur = r.get("duration_min")
+    if dur is not None:
+        return t + dt.timedelta(minutes=float(dur) + pause), False, float(dur)
+    if not r.get("running") or r.get("event_type") != "feed":
+        return None, False, 0.0
+    is_open = now - t <= OPEN_FEED_MAX
+    if r.get("paused_at"):
+        end = max(t, min(now, _parse(r["paused_at"])))
+    elif is_open:
+        end = max(t, now)
+    else:
+        return None, False, 0.0
+    return end, is_open, max(0.0, (end - t).total_seconds() / 60 - pause)
+
+
+def _active_share(it: dict) -> float:
+    """Active part of a drawn interval (1 without pauses), to scale the piece of
+    it that falls in a day."""
+    span = (it["end"] - it["start"]).total_seconds() / 60
+    return min(1.0, it.get("active_min", span) / span) if span > 0 else 1.0
+
+
 def _overlap_min(s: dt.datetime, e: dt.datetime, a: dt.datetime, b: dt.datetime) -> float:
     lo, hi = max(s, a), min(e, b)
     return max(0.0, (hi - lo).total_seconds() / 60)
@@ -109,19 +146,15 @@ def build(rows: list[dict], tz_name: str, view: str, date: dt.date,
         # A bottle is drawn once it has a length, or while it runs ("Start now").
         timed_bottle = et == "feed" and sub == "bottle" and (dur is not None or r.get("running"))
         if (et == "feed" and sub == "breast") or et == "pump" or timed_bottle:
-            if dur is not None:
-                end, is_open = t + dt.timedelta(minutes=float(dur)), False
-            elif r.get("running") and et == "feed" and now - t <= OPEN_FEED_MAX:
-                end, is_open = now, True           # running ("Start now")
-            else:
-                end, is_open = None, False         # untagged one-tap log
+            end, is_open, active = feed_span(r, t, now)   # end None = untagged one-tap log
             side = r.get("side")
             if et == "pump" and not side:
                 side = {"left": "L", "right": "R"}.get(sub or "")
             item = {"id": r["id"], "type": "feed" if et == "feed" else "pump",
                     "sub": sub, "side": side, "ml": ml, "start": t,
-                    "end": end, "open": is_open,
-                    "untagged": sub == "breast" and (side is None or (dur is None and not is_open))}
+                    "end": end, "open": is_open, "active_min": round(active, 1),
+                    "pause_min": r.get("pause_min"), "paused": bool(is_open and r.get("paused_at")),
+                    "untagged": sub == "breast" and (side is None or end is None)}
             if end is not None and end > t:
                 if end > win_a and t < win_b:
                     intervals.append(item)
@@ -159,7 +192,7 @@ def build(rows: list[dict], tz_name: str, view: str, date: dt.date,
                 has_data = True
             if it["type"] == "feed":
                 if it["end"] is not None:
-                    m = _overlap_min(st, it["end"], a, b)
+                    m = _overlap_min(st, it["end"], a, b) * _active_share(it)
                     k["feed_min"] += m
                     if it["side"] in ("L", "R"):
                         k[it["side"] + "_min"] += m
@@ -224,10 +257,7 @@ def last_feeds(rows: list[dict], now: dt.datetime | None = None) -> dict:
     last_bottle = next((r for r in evs if r["event_type"] == "feed"
                         and r.get("event_subtype") == "bottle"), None)
     # "Start now" feeds still open: breast (with a side) or bottle (no side).
-    running = [r for r in evs if r["event_type"] == "feed"
-               and r.get("event_subtype") in RUNNING_FEED_SUBTYPES
-               and r.get("running") and r.get("duration_min") is None
-               and now - _parse(r["logged_at"]) <= OPEN_FEED_MAX]
+    running = [r for r in evs if is_running(r, now)]
 
     def slim(r):
         if not r:
@@ -236,6 +266,7 @@ def last_feeds(rows: list[dict], now: dt.datetime | None = None) -> dict:
         return {"id": r["id"], "kind": r.get("event_subtype"), "side": side,
                 "logged_at": r["logged_at"],
                 "duration_min": r.get("duration_min"),
+                "pause_min": r.get("pause_min"), "paused_at": r.get("paused_at"),
                 "ml": r.get("value") if (r.get("value_unit") or "").lower() == "ml" else None}
 
     return {"breast": slim(last_breast), "pump": slim(last_pump), "bottle": slim(last_bottle),
@@ -269,21 +300,16 @@ def feed_sessions(rows: list[dict], now: dt.datetime,
                   gap_min: float = FEED_SESSION_GAP_MIN) -> list[dict]:
     """Group feed rows (breast/bottle/solid) into feeding sessions.
 
-    A row's end is start + duration_min, `now` while it runs ("Start now", at
-    most OPEN_FEED_MAX), else its start. A row starting at most `gap_min` after
+    A row's end comes from feed_span() (pauses included, SDD-012), else it is
+    its start. A row starting at most `gap_min` after
     the current session's end joins it. Returns sessions oldest first with
-    start, end, rows, minutes (sum of row lengths), L/R minutes, ml and kinds."""
+    start, end, rows, minutes (sum of active row lengths), L/R minutes, ml and kinds."""
     gap = dt.timedelta(minutes=gap_min)
     out: list[dict] = []
     for r in _with_t([r for r in rows if r.get("event_type") == "feed"]):
-        t, dur = r["_t"], r.get("duration_min")
-        if dur is not None:
-            end = t + dt.timedelta(minutes=float(dur))
-        elif r.get("running") and now - t <= OPEN_FEED_MAX:
-            end = max(t, now)
-        else:
-            end = t
-        minutes = (end - t).total_seconds() / 60
+        t = r["_t"]
+        end, _, minutes = feed_span(r, t, now)
+        end = end or t
         cur = out[-1] if out else None
         if cur is None or t > cur["end"] + gap:
             cur = {"start": t, "end": end, "rows": 0, "minutes": 0.0, "L_min": 0.0,

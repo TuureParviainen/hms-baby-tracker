@@ -385,5 +385,18 @@
   "stats.avgOver_one": "gem./dag over {n} dag",
   "stats.avgOver_other": "gem./dag over {n} dagen",
   "feed.titleBottle": "Fles",
-  "feed.titleEditBottle": "Fles bewerken"
+  "feed.titleEditBottle": "Fles bewerken",
+  "time.date": "Datum",
+  "time.hour": "Uur",
+  "time.minute": "Minuut",
+  "time.notSet": "Niet ingesteld",
+  "time.clear": "Wissen",
+  "feed.pause": "⏸︎ Pauze",
+  "feed.resume": "▶ Verder",
+  "feed.paused": "gepauzeerd",
+  "feed.pausedSince": "{side} gepauzeerd sinds {time}",
+  "feed.pausedSinceBottle": "Fles gepauzeerd sinds {time}",
+  "feed.pauseExtra": "+{min} min pauze",
+  "feed.pauseLabel": "Pauze",
+  "feed.pauseNote": "telt niet mee in de duur"
 }
