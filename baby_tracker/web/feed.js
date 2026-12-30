@@ -12,7 +12,7 @@
  * shows a running "L 07:32" / "07:32" chip; tapping it opens the sheet in stop
  * mode.
  *
- * Pause (SDD-012): a running tile grows a one-tap Pause / Continue bar, and the
+ * Pause (SDD-012): a running tile carries a one-tap Pause / Continue button, and the
  * sheet's Start now button becomes the same thing in stop mode. The server keeps
  * the pause, so every phone sees it. The clock counts active time only; the end
  * of a feed is start + active + pauses.
@@ -461,10 +461,10 @@
     }
     tile.classList.add("running");
     var ago = mmss(activeMs(r));
-    chip.textContent = (r.paused_at ? "" : "⏱ ") + (kind === "bottle" || !r.side ? "" : r.side + " ") + ago;
+    chip.textContent = (kind === "bottle" ? "🍼 " : "🤱 ") + (kind === "bottle" || !r.side ? "" : r.side + " ") + ago;
   }
-  // One-tap Pause / Continue under a running tile (its own button: a button
-  // can't sit inside the tile's).
+  // One-tap Pause / Continue drawn on top of a running tile (a sibling in the
+  // markup: a button can't sit inside the tile's own button).
   function paintPauseBar(tile, kind, r) {
     var wrap = tile.parentNode;
     var bar = wrap.querySelector(".tile-pause");
