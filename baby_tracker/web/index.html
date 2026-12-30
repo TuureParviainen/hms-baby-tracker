@@ -117,7 +117,7 @@
           <h2 class="group-title" data-i18n="manual.title">Add / backfill an event</h2>
           <div class="manual-row">
             <select id="manual-type" data-i18n-aria="manual.typeAria" aria-label="Event type"></select>
-            <input type="datetime-local" id="manual-time" data-i18n-aria="manual.whenAria" aria-label="When it happened" />
+            <bt-time kind="datetime" id="manual-time" data-i18n-aria="manual.whenAria" aria-label="When it happened"></bt-time>
           </div>
           <div class="manual-row">
             <input type="text" id="manual-note" data-i18n-placeholder="manual.notePlaceholder" placeholder="Note (optional)" autocomplete="off" />
@@ -134,7 +134,7 @@
           <h2 class="group-title" data-i18n="ctx.backfillTitle">Backfill a contraction</h2>
           <div class="manual-row">
             <select id="ctx-backfill-intensity" data-i18n-aria="ctx.intensityAria" aria-label="Intensity"></select>
-            <input type="datetime-local" id="ctx-backfill-time" data-i18n-aria="manual.whenAria" aria-label="When it happened" />
+            <bt-time kind="datetime" id="ctx-backfill-time" data-i18n-aria="manual.whenAria" aria-label="When it happened"></bt-time>
           </div>
           <div class="manual-row">
             <button class="btn-save" id="ctx-backfill-add" data-i18n="ctx.addPast">Add past contraction</button>
@@ -148,7 +148,7 @@
           <h2 class="group-title" data-i18n="health.temperature">Temperature</h2>
           <div class="hx-readout" id="temp-readout" data-i18n="health.tempEmpty">No temperature logged yet.</div>
           <div class="manual-row">
-            <input type="number" id="temp-value" data-i18n-placeholder="health.tempPlaceholder" placeholder="Temp" step="0.1" inputmode="decimal" />
+            <input type="text" inputmode="decimal" autocomplete="off" id="temp-value" data-i18n-placeholder="health.tempPlaceholder" placeholder="Temp" />
             <select id="temp-unit" data-i18n-aria="health.unitAria" aria-label="Unit">
               <option>°C</option>
               <option>°F</option>
@@ -183,11 +183,11 @@
             <select id="growth-unit" data-i18n-aria="growth.unitAria" aria-label="Unit"></select>
           </div>
           <div class="manual-row">
-            <input type="number" id="growth-value" data-i18n-placeholder="growth.valuePlaceholder" placeholder="Value" step="any" inputmode="decimal" />
-            <input type="number" id="growth-oz" data-i18n-placeholder="growth.ozPlaceholder" placeholder="oz" step="any" inputmode="decimal" hidden />
+            <input type="text" inputmode="decimal" autocomplete="off" id="growth-value" data-i18n-placeholder="growth.valuePlaceholder" placeholder="Value" />
+            <input type="text" inputmode="decimal" autocomplete="off" id="growth-oz" data-i18n-placeholder="growth.ozPlaceholder" placeholder="oz" hidden />
           </div>
           <div class="manual-row">
-            <input type="datetime-local" id="growth-time" data-i18n-aria="growth.whenAria" aria-label="When measured" />
+            <bt-time kind="datetime" id="growth-time" data-i18n-aria="growth.whenAria" aria-label="When measured"></bt-time>
             <button class="btn-save" id="growth-log" data-i18n="growth.log">Log</button>
           </div>
         </section>
@@ -210,11 +210,11 @@
             <input type="text" id="sup-type" data-i18n-placeholder="supply.typePlaceholder" placeholder="Type (optional)" autocomplete="off" />
           </div>
           <div class="manual-row">
-            <input type="number" id="sup-qty" data-i18n-placeholder="supply.qtyPlaceholder" placeholder="Qty" min="0" step="any" />
+            <input type="text" inputmode="decimal" autocomplete="off" id="sup-qty" data-i18n-placeholder="supply.qtyPlaceholder" placeholder="Qty" />
             <input type="text" id="sup-unit" data-i18n-placeholder="supply.unitPlaceholder" placeholder="Unit (cans…)" autocomplete="off" />
           </div>
           <div class="manual-row">
-            <input type="number" id="sup-low" data-i18n-placeholder="supply.lowPlaceholder" placeholder="Remind at ≤" min="0" step="any" />
+            <input type="text" inputmode="decimal" autocomplete="off" id="sup-low" data-i18n-placeholder="supply.lowPlaceholder" placeholder="Remind at ≤" />
             <input type="number" id="sup-days" data-i18n-placeholder="supply.daysPlaceholder" placeholder="Refill every N days" min="0" step="1" />
           </div>
           <div class="manual-row">
@@ -222,7 +222,7 @@
           </div>
           <div class="manual-row consume-row" id="sup-consume-row" hidden>
             <select id="sup-consume-type" data-i18n-aria="supply.consumeAria" aria-label="Consume on event"></select>
-            <input type="number" id="sup-consume-amt" data-i18n-placeholder="supply.amountPlaceholder" placeholder="Amount / event" min="0" step="any" value="1" />
+            <input type="text" inputmode="decimal" autocomplete="off" id="sup-consume-amt" data-i18n-placeholder="supply.amountPlaceholder" placeholder="Amount / event" value="1" />
           </div>
           <div class="manual-row">
             <button class="btn-save" id="sup-add" data-i18n="supply.add">Add supply</button>
@@ -240,8 +240,8 @@
             <button type="button" class="seg-btn" data-view="custom" data-i18n="stats.custom">Custom</button>
           </div>
           <div class="st-custom" id="st-custom" hidden>
-            <label><span data-i18n="stats.from">From</span> <input type="date" id="st-from" /></label>
-            <label><span data-i18n="stats.to">To</span> <input type="date" id="st-to" /></label>
+            <div class="st-pick"><span data-i18n="stats.from">From</span> <bt-time kind="date" id="st-from"></bt-time></div>
+            <div class="st-pick"><span data-i18n="stats.to">To</span> <bt-time kind="date" id="st-to"></bt-time></div>
           </div>
           <div class="st-nav">
             <button type="button" class="st-arrow" id="st-prev" data-i18n-aria="stats.prev" aria-label="Earlier">‹</button>
@@ -290,8 +290,7 @@
         <div class="fs-block">
           <div class="fs-label" data-i18n="feed.started">Started</div>
           <div class="fs-time-row">
-            <span class="fs-clock" id="fs-clock"></span>
-            <input type="datetime-local" id="fs-start" data-i18n-aria="feed.startAria" aria-label="Start time" />
+            <bt-time kind="datetime" id="fs-start" data-i18n-aria="feed.startAria" aria-label="Start time"></bt-time>
           </div>
           <div class="fs-shift" id="fs-shift"></div>
         </div>
@@ -370,6 +369,7 @@
   </div>
 
   <script src="i18n.js"></script>
+  <script src="bttime.js"></script>
   <script src="feed.js"></script>
   <script src="stats.js"></script>
   <script src="app.js"></script>

@@ -385,5 +385,10 @@
   "stats.avgOver_one": "avg/day over {n} day",
   "stats.avgOver_other": "avg/day over {n} days",
   "feed.titleBottle": "Bottle",
-  "feed.titleEditBottle": "Edit bottle"
+  "feed.titleEditBottle": "Edit bottle",
+  "time.date": "Date",
+  "time.hour": "Hour",
+  "time.minute": "Minute",
+  "time.notSet": "Not set",
+  "time.clear": "Clear"
 }

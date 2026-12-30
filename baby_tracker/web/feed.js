@@ -2,7 +2,7 @@
  *
  * Opened from the Breast and Pump L/R tiles (instead of the old instant log)
  * and from a journal row ("Side & length"). Time rule: the START is what you
- * set (big clock, -1h/-10m/-1m/+1m/+10m/+1h); the duration is set on its own
+ * set (date · hour · minute, -1h/-10m/-1m/+1m/+10m/+1h); the duration is set on its own
  * stepper, and "Ended now" makes duration = now - start. A new sheet opens
  * with start = now - your usual duration, so saving right after a feed is one
  * tap.
@@ -39,14 +39,7 @@
   function store(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
   function recall(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 
-  function fmtClock(ms) {
-    try {
-      return new Intl.DateTimeFormat((window.I18N && I18N.locale) || "en", {
-        hour: "2-digit", minute: "2-digit", hour12: BT().timeFmt() === "12h",
-        timeZone: BT().tz() || undefined,
-      }).format(new Date(ms));
-    } catch (e) { return new Date(ms).toTimeString().slice(0, 5); }
-  }
+  function fmtClock(ms) { return BT().fmtClock(ms); }
   function mmss(ms) {
     var s = Math.max(0, Math.floor(ms / 1000));
     var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
@@ -94,8 +87,7 @@
     if (st.mlInp) st.mlInp.placeholder = "—";
     $("fs-warn").hidden = !(st.dur > WARN_MIN);
     if (st.mlInp && document.activeElement !== st.mlInp) st.mlInp.value = st.ml === null ? "" : st.ml;
-    $("fs-clock").textContent = fmtClock(st.startMs);
-    if (document.activeElement !== $("fs-start")) $("fs-start").value = BT().toLocalInput(new Date(st.startMs));
+    $("fs-start").value = BT().toLocalInput(new Date(st.startMs));
     var endMs = st.dur === null ? null : st.startMs + st.dur * 60000;
     var future = endMs !== null && endMs > Date.now() + 60000;
     $("fs-ends").textContent = endMs === null ? t("feed.noLength")
@@ -453,7 +445,7 @@
       if (e.key === "Escape") { e.preventDefault(); tryClose(); return; }
       if (e.key !== "Tab") return;
       // Keep focus inside the sheet.
-      var f = $("fs-sheet").querySelectorAll("button:not([hidden]):not(:disabled), input");
+      var f = $("fs-sheet").querySelectorAll("button:not([hidden]):not(:disabled), input, select");
       var list = Array.prototype.filter.call(f, function (x) { return x.offsetParent !== null; });
       if (!list.length) return;
       var first = list[0], lastEl = list[list.length - 1];

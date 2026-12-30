@@ -385,5 +385,10 @@
   "stats.avgOver_one": "moy./jour sur {n} jour",
   "stats.avgOver_other": "moy./jour sur {n} jours",
   "feed.titleBottle": "Biberon",
-  "feed.titleEditBottle": "Modifier le biberon"
+  "feed.titleEditBottle": "Modifier le biberon",
+  "time.date": "Date",
+  "time.hour": "Heure",
+  "time.minute": "Minute",
+  "time.notSet": "Non défini",
+  "time.clear": "Effacer"
 }

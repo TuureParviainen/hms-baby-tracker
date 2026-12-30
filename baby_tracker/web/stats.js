@@ -63,12 +63,7 @@
     if (parent) parent.appendChild(n);
     return n;
   }
-  function fmtClock(ms) {
-    try {
-      return new Intl.DateTimeFormat(loc(), { hour: "2-digit", minute: "2-digit", hour12: h12(),
-        timeZone: BT().tz() || undefined }).format(new Date(ms));
-    } catch (e) { return new Date(ms).toTimeString().slice(0, 5); }
-  }
+  function fmtClock(ms) { return BT().fmtClock(ms); }
   function fmtDay(iso, long) {
     var p = iso.split("-");
     var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], 12));
@@ -624,6 +619,7 @@
     });
     $("st-backfill").addEventListener("click", function () { backfill(false); });
     // Jump to a date: it becomes the last day shown (custom keeps its length).
+    window.BTTime.openOnClick($("st-date"));
     $("st-date").addEventListener("change", function () {
       var v = $("st-date").value;
       if (!v) return;

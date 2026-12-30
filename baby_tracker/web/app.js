@@ -179,8 +179,8 @@
   function apiPatch(path, body) { return apiSend("PATCH", path, body || {}); }
   function apiDelete(path) { return apiSend("DELETE", path); }
 
-  // --- Date/time helpers (UTC ISO <-> <input type=datetime-local>) ---------
-  // The datetime-local widget is a naive wall clock. We anchor it to the
+  // --- Date/time helpers (UTC ISO <-> <bt-time> "YYYY-MM-DDTHH:MM") ---------
+  // The picker value is a naive wall clock. We anchor it to the
   // ADD-ON's configured timezone (appTz), NOT the viewing device's, so the
   // picker always matches the server-formatted journal times (issue #2). Falls
   // back to the browser's local time when appTz is unknown/unsupported.
@@ -233,6 +233,14 @@
     } catch (e) {
       var b = new Date(val); return isNaN(b.getTime()) ? null : b.toISOString();
     }
+  }
+
+  // A typed decimal, with a comma or a point ("36,8" = "36.8"): type=number
+  // takes only the separator of the browser's own language. NaN unless the
+  // whole text is one number.
+  function parseNum(v) {
+    var s = String(v === null || v === undefined ? "" : v).trim().replace(",", ".");
+    return /^-?(\d+\.?\d*|\.\d+)$/.test(s) ? parseFloat(s) : NaN;
   }
 
   // --- Summary + journal rendering ---------------------------------------
@@ -555,8 +563,9 @@
     box.className = "j-edit";
     box.addEventListener("click", function (ev) { ev.stopPropagation(); });
 
-    var time = document.createElement("input");
-    time.type = "datetime-local";
+    var time = document.createElement("bt-time");
+    time.setAttribute("kind", "datetime");
+    time.setAttribute("aria-label", t("manual.whenAria"));
     time.value = entry.logged_at ? isoToLocalInput(entry.logged_at) : nowLocalInput();
 
     var note = document.createElement("input");
@@ -661,27 +670,32 @@
     rowEvery.appendChild(unit);
 
     // Mode 2: every day at HH:MM.
-    var rowDaily = document.createElement("label");
+    var rowDaily = document.createElement("div");
     rowDaily.className = "rem-mode";
     var radioDaily = document.createElement("input");
     radioDaily.type = "radio";
     radioDaily.name = "rem-mode-" + entry.id;
-    var dailyLabel = document.createElement("span");
+    radioDaily.id = "rem-daily-" + entry.id;
+    var dailyLabel = document.createElement("label");
+    dailyLabel.htmlFor = radioDaily.id;
     dailyLabel.textContent = t("rem.dailyAt");
-    var atTime = document.createElement("input");
-    atTime.type = "time";
+    var atTime = document.createElement("bt-time");
+    atTime.setAttribute("kind", "time");
+    atTime.setAttribute("aria-label", t("rem.dailyAt"));
     atTime.className = "rem-time";
     atTime.value = "08:00";
     rowDaily.appendChild(radioDaily);
     rowDaily.appendChild(dailyLabel);
     rowDaily.appendChild(atTime);
 
-    var rowStop = document.createElement("label");
+    var rowStop = document.createElement("div");
     rowStop.className = "rem-stop";
     var stopLabel = document.createElement("span");
     stopLabel.textContent = t("rem.stopAfter");
-    var stop = document.createElement("input");
-    stop.type = "datetime-local";
+    var stop = document.createElement("bt-time");
+    stop.setAttribute("kind", "datetime");
+    stop.setAttribute("clearable", "");
+    stop.setAttribute("aria-label", t("rem.stopAfter"));
     rowStop.appendChild(stopLabel);
     rowStop.appendChild(stop);
 
@@ -733,7 +747,9 @@
     [every, unit].forEach(function (el) {
       el.addEventListener("focus", function () { radioEvery.checked = true; });
     });
-    atTime.addEventListener("focus", function () { radioDaily.checked = true; });
+    ["focusin", "change"].forEach(function (ev) {
+      atTime.addEventListener(ev, function () { radioDaily.checked = true; });
+    });
 
     box.appendChild(title);
     box.appendChild(rowEvery);
@@ -908,9 +924,7 @@
     try {
       return new Intl.DateTimeFormat(I18N.locale || "en", {
         timeZone: appTz || undefined, month: "short", day: "numeric",
-        hour: timeFmt === "24h" ? "2-digit" : "numeric", minute: "2-digit",
-        hour12: timeFmt !== "24h",
-      }).format(d);
+      }).format(d) + ", " + fmtClock(iso);
     } catch (e) { return d.toDateString() + " " + fmtClock(iso); }
   }
 
@@ -951,9 +965,6 @@
   }
 
   // --- AI daily summary ---------------------------------------------------
-  // Mirrors app/timefmt.py `clock()` (SDD-006). This is the ONE clock the SPA
-  // formats itself; every other time on screen arrives pre-formatted from the
-  // server, which is why 24h is an add-on option and not a per-browser toggle.
   // A feed/diaper/bath logged during an open sleep also ended it (SDD-010):
   // say so, with the end time, next to the normal status.
   function withSleepEnded(msg, res) {
@@ -969,12 +980,13 @@
     window.BTFeed.toast(t("status.sleepEnded", { time: fmtClock(se.logged_at) }),
                         function () { return apiDelete("api/event/" + se.id); });
   }
-  function fmtClock(iso) {
-    var d = new Date(iso);
-    if (isNaN(d.getTime())) return "";
-    var m = pad(d.getMinutes());
-    if (timeFmt === "24h") return pad(d.getHours()) + ":" + m;
-    return (d.getHours() % 12 || 12) + ":" + m + (d.getHours() >= 12 ? " PM" : " AM");
+  // The ONE clock of the SPA (feed.js and stats.js use it through BT), in the
+  // add-on's timezone. Mirrors app/timefmt.py `clock()` (SDD-006), so it reads
+  // the same as the times that arrive pre-formatted from the server.
+  // Takes an ISO string or epoch ms.
+  function fmtClock(when) {
+    var d = new Date(when);
+    return isNaN(d.getTime()) ? "" : fmtAtTime(toLocalInput(d).slice(11, 16));
   }
   function loadSummary() {
     return apiGet("api/summary").then(renderAiSummary).catch(function () {});
@@ -1239,7 +1251,7 @@
       s.low_threshold != null ? "" : fmtNum(s.quantity));
     if (ans === null) return;
     var body = {};
-    var q = parseFloat(ans);
+    var q = parseNum(ans);
     if (!isNaN(q)) body.quantity = q;
     apiPost("api/supplies/" + s.id + "/refill", body)
       .then(function () { setStatus(t("status.refilled")); return refresh().then(loadSupplies); })
@@ -1253,7 +1265,7 @@
       name: name,
       brand: (document.getElementById("sup-brand").value || "").trim() || null,
       type: (document.getElementById("sup-type").value || "").trim() || null,
-      quantity: parseFloat(document.getElementById("sup-qty").value) || 0,
+      quantity: parseNum(document.getElementById("sup-qty").value) || 0,
       unit: (document.getElementById("sup-unit").value || "").trim() || null,
       low_threshold: numOrNull(document.getElementById("sup-low").value),
       refill_days: intOrNull(document.getElementById("sup-days").value),
@@ -1263,7 +1275,7 @@
       if (c) {
         payload.consume_event_type = c[1];
         if (c[2]) payload.consume_event_subtype = c[2];
-        payload.consume_amount = parseFloat(document.getElementById("sup-consume-amt").value) || 1;
+        payload.consume_amount = parseNum(document.getElementById("sup-consume-amt").value) || 1;
       }
     }
     apiPost("api/supplies", payload)
@@ -1274,7 +1286,7 @@
       })
       .catch(function (err) { setStatus(t("err.failedSupply", { msg: err.message }), true); });
   }
-  function numOrNull(v) { var n = parseFloat(v); return isNaN(n) ? null : n; }
+  function numOrNull(v) { var n = parseNum(v); return isNaN(n) ? null : n; }
   function intOrNull(v) { var n = parseInt(v, 10); return isNaN(n) ? null : n; }
 
   // --- Get Ready checklist ------------------------------------------------
@@ -1363,7 +1375,7 @@
     }
   }
   function logTemperature() {
-    var v = parseFloat(document.getElementById("temp-value").value);
+    var v = parseNum(document.getElementById("temp-value").value);
     if (isNaN(v)) { setStatus(t("err.enterTemp"), true); return; }
     var u = document.getElementById("temp-unit").value;
     apiPost("api/event", { event_type: "temperature", value: v, value_unit: u })
@@ -1498,9 +1510,9 @@
   function logGrowth() {
     var type = growthType(), unit = growthUnit();
     var vEl = document.getElementById("growth-value");
-    var v = parseFloat(vEl.value);
+    var v = parseNum(vEl.value);
     if (type === "weight" && unit === "lb") {
-      var oz = parseFloat(document.getElementById("growth-oz").value) || 0;
+      var oz = parseNum(document.getElementById("growth-oz").value) || 0;
       var lb = isNaN(v) ? 0 : v;
       if (lb === 0 && oz === 0) { setStatus(t("err.enterLbOz"), true); return; }
       v = lb + oz / 16;
@@ -1784,6 +1796,7 @@
   // unsaved note survives a language switch.
   function applyLanguage() {
     I18N.applyDom(document);
+    window.BTTime.refresh();
     buildGrids();
     fillOptions();
     syncGrowthUnits();
@@ -1829,7 +1842,7 @@
     refresh: refresh, setStatus: setStatus, visible: visible,
     toLocalInput: toLocalInput, nowLocalInput: nowLocalInput,
     isoToLocalInput: isoToLocalInput, localInputToIso: localInputToIso,
-    fmtAgo: fmtAgo, withSleepEnded: withSleepEnded,
+    fmtAgo: fmtAgo, fmtClock: fmtClock, withSleepEnded: withSleepEnded,
     manualType: function () {
       var sel = document.getElementById("manual-type");
       var o = sel ? visibleEventOptions()[sel.selectedIndex] : null;
