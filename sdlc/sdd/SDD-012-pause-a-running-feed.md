@@ -11,8 +11,10 @@ the time spent feeding was lost.
 
 ## 2. Design
 
-- **Tile:** a running Breast/Bottle tile grows a one-tap **Pause** bar under it.
-  Paused: the clock stands still, the tile is dimmed, the bar says **Continue**.
+- **Tile:** a running Breast/Bottle tile keeps its size and turns yellow, with the
+  side and clock on top and a one-tap **Pause** button on the tile itself. Paused:
+  the tile goes dark, the clock stands still, the button says **Continue**. (t10 had
+  the button under the tile, which changed the grid's height.)
 - **Sheet:** in stop mode the Start now button is the same Pause / Continue. The
   sheet stays open, so a typed note or amount survives.
 - Any number of pauses per feed. Tapping the tile still opens the stop sheet.
