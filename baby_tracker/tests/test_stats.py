@@ -108,7 +108,8 @@ def test_entries_shape():
     for e in entries:
         assert set(e.keys()) == {
             "id", "event_type", "event_subtype", "note", "logged_at", "time",
-            "value", "value_unit", "reminder_id", "side", "duration_min", "running"
+            "value", "value_unit", "reminder_id", "side", "duration_min", "running",
+            "pause_min", "paused_at"
         }
 
 

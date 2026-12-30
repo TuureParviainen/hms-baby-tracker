@@ -82,6 +82,8 @@ class EventIn(BaseModel):
     # the feed/pump reminder and consumes supplies like a one-tap log does.
     live: bool = False
     running: bool = False            # "Start now": a breast feed still in progress
+    pause_min: float | None = None   # minutes paused, not part of duration_min (SDD-012)
+    paused_at: str | None = None     # ISO8601; only for a running feed (undo of a delete)
 
 
 class EventPatch(BaseModel):
@@ -95,6 +97,8 @@ class EventPatch(BaseModel):
     value: float | None = None
     value_unit: str | None = None
     running: bool | None = None
+    pause_min: float | None = None
+    paused_at: str | None = None
 
 
 class NoteIn(BaseModel):
@@ -310,10 +314,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                                    source="api", logged_at=None,
                                    value=None, value_unit=None,
                                    reminder_id=None, side=None, duration_min=None,
-                                   live=False, running=False):
+                                   live=False, running=False,
+                                   pause_min=None, paused_at=None):
         row = await ingest.create_event(db, cfg, event_type, event_subtype, note,
                                         logged_at, value, value_unit, reminder_id,
-                                        side, duration_min, running)
+                                        side, duration_min, running, pause_min, paused_at)
         # `live` (feed sheet, time within LIVE_WINDOW of now) behaves like a
         # one-tap log for reminders/supplies even though it carries a logged_at.
         # Its reminder counts from the feed's START, like the sensors do.
@@ -452,6 +457,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             ev.event_type, ev.event_subtype, ev.note, "api", ev.logged_at,
             ev.value, ev.value_unit, side=ev.side, duration_min=ev.duration_min,
             live=ev.live, running=ev.running,
+            pause_min=ev.pause_min, paused_at=ev.paused_at,
         )
         return {"ok": True, "event": row}
 
@@ -481,9 +487,18 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             kwargs["value_unit"] = ev.value_unit
         if "running" in fields:
             kwargs["running"] = bool(ev.running)
+        if "pause_min" in fields:
+            kwargs["pause_min"] = ingest.norm_pause(ev.pause_min)
+        if "paused_at" in fields:   # undo of a stop puts the pause back
+            try:
+                kwargs["paused_at"] = ingest.norm_utc(ev.paused_at)
+            except ValueError:
+                return JSONResponse({"ok": False, "error": "bad paused_at"}, status_code=400)
         # Giving a running feed a length stops it.
         if kwargs.get("duration_min") is not None:
             kwargs["running"] = False
+        if kwargs.get("running") is False:
+            kwargs["paused_at"] = None
         before = await db.get_event(event_id)
         if before["event_type"] == "pump" and kwargs.get("side"):
             kwargs["event_subtype"] = {"L": "left", "R": "right"}[kwargs["side"]]
@@ -497,6 +512,40 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         await rebroadcast()
         log.info("event edited -> #%s %s", event_id, sorted(kwargs))
         return {"ok": True, "event": row}
+
+    # Pause / continue a running feed (SDD-012). Two explicit actions instead of
+    # a toggle, timed by the server: two phones tapping the same button, or one
+    # tapping twice, end in the state the button promised.
+    pause_lock = asyncio.Lock()
+
+    async def set_paused(event_id: int, pause: bool):
+        async with pause_lock:
+            ev = await db.get_event(event_id)
+            if not ev:
+                return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
+            now = dt.datetime.now(dt.timezone.utc)
+            if not analytics.is_running(ev, now):
+                return JSONResponse({"ok": False, "error": "this feed is not running"},
+                                    status_code=409)
+            since = ev.get("paused_at")
+            if pause and not since:
+                ev = await db.update_event(event_id, paused_at=now.isoformat())
+            elif since and not pause:
+                gone = max(0.0, (now - ingest._parse(since)).total_seconds() / 60)
+                ev = await db.update_event(
+                    event_id, paused_at=None,
+                    pause_min=ingest.norm_pause((ev.get("pause_min") or 0) + gone))
+        await rebroadcast()
+        log.info("feed %s -> #%s", "paused" if pause else "continued", event_id)
+        return {"ok": True, "event": ev}
+
+    @app.post("/api/event/{event_id}/pause")
+    async def pause_event(event_id: int):
+        return await set_paused(event_id, True)
+
+    @app.post("/api/event/{event_id}/resume")
+    async def resume_event(event_id: int):
+        return await set_paused(event_id, False)
 
     @app.delete("/api/event/{event_id}")
     async def delete_event(event_id: int):

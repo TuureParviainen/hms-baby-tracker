@@ -456,8 +456,10 @@
   }
   function showMark(it) {
     var s = fmtClock(it.start_ms), txt;
-    var range = it.end_ms ? s + "–" + (it.open ? t("stats.now") : fmtClock(it.end_ms)) : s;
-    var len = it.end_ms ? fmtMin((it.end_ms - it.start_ms) / 60000) : "";
+    var range = it.end_ms ? s + "–" + (it.open && !it.paused ? t("stats.now") : fmtClock(it.end_ms)) : s;
+    var len = it.end_ms ? fmtMin(it.active_min !== undefined ? it.active_min : (it.end_ms - it.start_ms) / 60000) : "";
+    var extra = window.BTFeed.pauseExtra(it.pause_min);
+    if (len && extra) len += " (" + extra + ")";
     if (it.type === "sleep") txt = "😴 " + t("stats.sleep") + " " + range + " · " + len;
     else if (it.type === "pump") txt = "🥛 " + t("journal.pump") + " " + range + (sideWord(it.side) ? " · " + sideWord(it.side) : "") +
       (len ? " · " + len : "") + (it.ml ? " · " + Math.round(it.ml) + " ml" : "");

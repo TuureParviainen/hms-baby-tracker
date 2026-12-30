@@ -489,8 +489,10 @@
     var bits = [];
     if (e.event_type === "feed" && e.event_subtype === "breast" && e.side) bits.push(e.side === "L" ? t("feed.sideL") : t("feed.sideR"));
     if (e.event_type === "feed" || e.event_type === "pump") {
-      if (e.duration_min !== null && e.duration_min !== undefined) bits.push(Math.round(e.duration_min) + " " + t("unit.min"));
-      else if (e.running && e.event_type === "feed") bits.push(t("feed.running"));
+      if (e.duration_min !== null && e.duration_min !== undefined) {
+        var extra = window.BTFeed ? window.BTFeed.pauseExtra(e.pause_min) : "";
+        bits.push(Math.round(e.duration_min) + " " + t("unit.min") + (extra ? " (" + extra + ")" : ""));
+      } else if (e.running && e.event_type === "feed") bits.push(e.paused_at ? t("feed.paused") : t("feed.running"));
       if (e.value !== null && e.value !== undefined && e.value_unit === "ml") bits.push(Math.round(e.value) + " ml");
     }
     return bits.length ? " · " + bits.join(" · ") : "";
@@ -1587,7 +1589,14 @@
         btn.addEventListener("click", function () {
           if (sheet) window.BTFeed.openNew(p, btn); else sendEvent(p, btn);
         });
-        container.appendChild(btn);
+        // Room for the Pause bar of a running feed (feed.js).
+        var cell = btn;
+        if (sheet && p.event_type === "feed") {
+          cell = document.createElement("div");
+          cell.className = "tile-wrap";
+          cell.appendChild(btn);
+        }
+        container.appendChild(cell);
       });
       // A group whose tiles are all hidden loses its heading too, otherwise the
       // Baby tab keeps a title with nothing under it.

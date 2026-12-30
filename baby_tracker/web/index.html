@@ -301,13 +301,17 @@
           <div class="fs-stepper" id="fs-dur"></div>
           <div class="fs-ends" id="fs-ends"></div>
         </div>
+        <div class="fs-block" id="fs-pause-block" hidden>
+          <div class="fs-label"><span data-i18n="feed.pauseLabel">Pause</span> <span class="fs-opt" data-i18n="feed.pauseNote">not part of the duration</span></div>
+          <div class="fs-stepper" id="fs-pause"></div>
+        </div>
         <div class="fs-block" id="fs-ml-block" hidden>
           <div class="fs-label"><span data-i18n="feed.amount">Amount</span> <span class="fs-opt" data-i18n="feed.optional">optional</span></div>
           <div class="fs-stepper" id="fs-ml"></div>
         </div>
         <input type="text" class="fs-note" id="fs-note" data-i18n-placeholder="manual.notePlaceholder" placeholder="Note (optional)" autocomplete="off" />
         <div class="fs-actions">
-          <button type="button" class="fs-startnow" id="fs-startnow" data-i18n="feed.startNow">▶ Start now</button>
+          <button type="button" class="fs-startnow" id="fs-startnow">▶ Start now</button>
           <button type="button" class="fs-save" id="fs-save" data-i18n="feed.save">Save</button>
           <button type="button" class="fs-delete" id="fs-delete" hidden data-i18n="journal.delete">Delete</button>
         </div>

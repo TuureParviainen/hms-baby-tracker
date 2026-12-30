@@ -390,5 +390,13 @@
   "time.hour": "Heure",
   "time.minute": "Minute",
   "time.notSet": "Non défini",
-  "time.clear": "Effacer"
+  "time.clear": "Effacer",
+  "feed.pause": "⏸︎ Pause",
+  "feed.resume": "▶ Reprendre",
+  "feed.paused": "en pause",
+  "feed.pausedSince": "{side} en pause depuis {time}",
+  "feed.pausedSinceBottle": "Biberon en pause depuis {time}",
+  "feed.pauseExtra": "+{min} min de pause",
+  "feed.pauseLabel": "Pause",
+  "feed.pauseNote": "non comprise dans la durée"
 }

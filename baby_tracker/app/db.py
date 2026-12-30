@@ -28,8 +28,10 @@ _UNSET = object()
 # side/duration_min: breast/pump side ("L"/"R") and minutes. A pump amount
 # rides on the generic value/value_unit pair ("ml"), like growth readings.
 # running: 1 only for a breast or bottle feed started with "Start now" and not stopped yet.
+# pause_min: total minutes of finished pauses, NOT part of duration_min; paused_at:
+# UTC ISO text while a running feed is paused (SDD-012).
 EVENT_COLS = ("id, event_type, event_subtype, note, logged_at, value, value_unit, "
-              "reminder_id, side, duration_min, running")
+              "reminder_id, side, duration_min, running, pause_min, paused_at")
 
 # Get Ready tab: popular prep suggestions seeded when the table is first
 # created (all editable). Catalog keys, so the seeds follow the `language`
@@ -68,7 +70,8 @@ REMINDER_FIELDS = (
 # fresh primary keys (no sequence surgery, no clashes with existing rows).
 EXPORT_TABLES = {
     "baby_events": ("event_type", "event_subtype", "note", "logged_at", "value",
-                    "value_unit", "reminder_id", "side", "duration_min", "running"),
+                    "value_unit", "reminder_id", "side", "duration_min", "running",
+                    "pause_min", "paused_at"),
     "baby_supplies": SUPPLY_FIELDS,
     "baby_checklist": ("label", "position", "done", "done_at", "updated_at"),
     "baby_summaries": ("text", "provider", "source", "generated_at", "day"),
@@ -194,7 +197,9 @@ CREATE TABLE IF NOT EXISTS baby_events (
     reminder_id   INTEGER,
     side          TEXT,
     duration_min  REAL,
-    running       INTEGER
+    running       INTEGER,
+    pause_min     REAL,
+    paused_at     TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_baby_events_logged_at ON baby_events (logged_at DESC);
 CREATE INDEX IF NOT EXISTS idx_baby_events_type ON baby_events (event_type);
@@ -290,6 +295,10 @@ class SqliteDatabase:
                 await db.execute("ALTER TABLE baby_events ADD COLUMN duration_min REAL")
             if "running" not in cols:
                 await db.execute("ALTER TABLE baby_events ADD COLUMN running INTEGER")
+            if "pause_min" not in cols:
+                await db.execute("ALTER TABLE baby_events ADD COLUMN pause_min REAL")
+            if "paused_at" not in cols:
+                await db.execute("ALTER TABLE baby_events ADD COLUMN paused_at TEXT")
             # logged_at is compared as TEXT, so every row must carry the same
             # (UTC) offset. Older versions stored whatever offset a client sent.
             cur = await db.execute(
@@ -324,6 +333,8 @@ class SqliteDatabase:
         side: str | None = None,
         duration_min: float | None = None,
         running: bool = False,
+        pause_min: float | None = None,
+        paused_at: str | None = None,
     ) -> int:
         import aiosqlite
 
@@ -331,11 +342,11 @@ class SqliteDatabase:
         async with aiosqlite.connect(self.path) as db:
             cur = await db.execute(
                 "INSERT INTO baby_events (event_type, event_subtype, note, logged_at, "
-                "value, value_unit, reminder_id, side, duration_min, running) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "value, value_unit, reminder_id, side, duration_min, running, pause_min, paused_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (event_type, event_subtype or None, note or None, logged_at,
                  value, value_unit or None, reminder_id, side or None, duration_min,
-                 1 if running else None),
+                 1 if running else None, pause_min, paused_at),
             )
             await db.commit()
             return cur.lastrowid
@@ -406,7 +417,8 @@ class SqliteDatabase:
 
     async def update_event(self, event_id: int, logged_at=_UNSET, note=_UNSET,
                            event_subtype=_UNSET, side=_UNSET, duration_min=_UNSET,
-                           value=_UNSET, value_unit=_UNSET, running=_UNSET) -> dict | None:
+                           value=_UNSET, value_unit=_UNSET, running=_UNSET,
+                           pause_min=_UNSET, paused_at=_UNSET) -> dict | None:
         """Partial update; fields left as _UNSET are untouched. Returns the row."""
         import aiosqlite
 
@@ -419,6 +431,7 @@ class SqliteDatabase:
             sets.append("event_subtype = ?"); vals.append(event_subtype or None)
         for col, v in (("side", side), ("duration_min", duration_min),
                        ("value", value), ("value_unit", value_unit),
+                       ("pause_min", pause_min), ("paused_at", paused_at),
                        ("running", running if running is _UNSET else (1 if running else None))):
             if v is not _UNSET:
                 sets.append(f"{col} = ?"); vals.append(None if v == "" else v)
@@ -838,7 +851,9 @@ CREATE TABLE IF NOT EXISTS baby_events (
     reminder_id   bigint,
     side          text,
     duration_min  real,
-    running       integer
+    running       integer,
+    pause_min     real,
+    paused_at     text
 );
 CREATE INDEX IF NOT EXISTS idx_baby_events_logged_at ON baby_events (logged_at DESC);
 CREATE INDEX IF NOT EXISTS idx_baby_events_type ON baby_events (event_type);
@@ -849,6 +864,8 @@ ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS reminder_id bigint;
 ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS side text;
 ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS duration_min real;
 ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS running integer;
+ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS pause_min real;
+ALTER TABLE baby_events ADD COLUMN IF NOT EXISTS paused_at text;
 
 CREATE TABLE IF NOT EXISTS baby_supplies (
     id                    bigserial PRIMARY KEY,
@@ -963,17 +980,19 @@ class PostgresDatabase:
         side: str | None = None,
         duration_min: float | None = None,
         running: bool = False,
+        pause_min: float | None = None,
+        paused_at: str | None = None,
     ) -> int:
         when = _parse(logged_at) if logged_at else dt.datetime.now(dt.timezone.utc)
         pool = await self._get_pool()
         async with pool.acquire() as con:
             row = await con.fetchrow(
                 "INSERT INTO baby_events (event_type, event_subtype, note, logged_at, "
-                "value, value_unit, reminder_id, side, duration_min, running) "
-                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
+                "value, value_unit, reminder_id, side, duration_min, running, pause_min, paused_at) "
+                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
                 event_type, event_subtype or None, note or None, when,
                 value, value_unit or None, reminder_id, side or None, duration_min,
-                1 if running else None,
+                1 if running else None, pause_min, paused_at,
             )
         return int(row["id"])
 
@@ -1042,7 +1061,8 @@ class PostgresDatabase:
 
     async def update_event(self, event_id: int, logged_at=_UNSET, note=_UNSET,
                            event_subtype=_UNSET, side=_UNSET, duration_min=_UNSET,
-                           value=_UNSET, value_unit=_UNSET, running=_UNSET) -> dict | None:
+                           value=_UNSET, value_unit=_UNSET, running=_UNSET,
+                           pause_min=_UNSET, paused_at=_UNSET) -> dict | None:
         """Partial update; fields left as _UNSET are untouched. Returns the row."""
         sets, vals = [], []
         if logged_at is not _UNSET:
@@ -1053,6 +1073,7 @@ class PostgresDatabase:
             vals.append(event_subtype or None); sets.append(f"event_subtype = ${len(vals)}")
         for col, v in (("side", side), ("duration_min", duration_min),
                        ("value", value), ("value_unit", value_unit),
+                       ("pause_min", pause_min), ("paused_at", paused_at),
                        ("running", running if running is _UNSET else (1 if running else None))):
             if v is not _UNSET:
                 vals.append(None if v == "" else v); sets.append(f"{col} = ${len(vals)}")
