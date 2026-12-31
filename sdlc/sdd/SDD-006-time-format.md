@@ -323,3 +323,15 @@ could show both styles at once.
   the device's before) and without the leading zero under 12h, like the server.
   `feed.js` and `stats.js` call it.
 - **Decimals:** temperature, growth and supply amounts accept `36,8` and `36.8`.
+
+## 10. Correction (2026-12-31): quick on a phone, typed on a PC
+
+§9 replaced a good phone picker with three separate lists (date, 24 hours, 60
+minutes). The wrong format had only ever been on the PC.
+
+- **Phone (`pointer: coarse`):** one tap opens the device's own date + time picker
+  again. The text on the field is ours, so it still follows `time_format`.
+- **PC:** the clock is typed: `2130`, `21:30`, `21.30`, `9` or `9:30 pm`; arrow keys
+  move one minute. A list of quarter hours sits next to it. Text that is no time goes
+  back to the previous value and is underlined in red.
+- The wire value, the "change" event and the callers are unchanged.
