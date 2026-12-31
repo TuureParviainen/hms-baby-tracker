@@ -1232,7 +1232,7 @@ body.fs-open { overflow: hidden; }
 .st-views .seg-btn { font-size: 13px; padding: 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fs-sides[hidden] { display: none; }
 
-/* <bt-time>: the same date · hour · minute parts on every device */
+/* <bt-time>: phone = one button over the native picker; PC = date + typed clock + list */
 bt-time { display: flex; align-items: stretch; gap: 8px; flex: 1 1 auto; min-width: 0; }
 bt-time[kind="time"] { flex: 0 0 auto; }
 .btt-date, .btt-clock {
@@ -1241,22 +1241,30 @@ bt-time[kind="time"] { flex: 0 0 auto; }
 }
 .btt-date { position: relative; flex: 1 1 auto; min-width: 0; padding: 0 10px; cursor: pointer; font: 600 15px var(--ui); white-space: nowrap; }
 .btt-date .blank { color: var(--faint); }
-.btt-date input[type="date"] {
+.btt-date input {
   position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: none;
   opacity: 0; cursor: pointer; color-scheme: dark;
 }
-.btt-clock { flex: 0 0 auto; padding: 0 4px; }
-.btt-clock i { font-style: normal; color: var(--muted); }
-bt-time .btt-clock select {
-  appearance: none; -webkit-appearance: none; flex: 0 0 auto; width: auto; min-width: 40px; height: 42px;
-  margin: 0; padding: 0 6px; border: none; border-radius: 8px; background: transparent; color: var(--ink);
-  font: 700 17px var(--ui); font-variant-numeric: tabular-nums; text-align: center; text-align-last: center;
-  color-scheme: dark; cursor: pointer;
+.btt-clock { flex: 0 0 auto; overflow: hidden; }
+bt-time .btt-clock input {
+  flex: 0 0 auto; width: 4.2em; height: 42px; margin: 0; padding: 0 2px 0 8px; border: none; border-radius: 0;
+  background: transparent; color: var(--ink); font: 700 17px var(--ui); font-variant-numeric: tabular-nums; text-align: center;
 }
-bt-time .btt-clock select option { background: #1C1A24; color: var(--ink); }
-bt-time .btt-clock select:disabled { opacity: 0.35; }
+bt-time .btt-clock.h12 input { width: 5.6em; }
+bt-time .btt-clock input.bad { box-shadow: inset 0 -2px 0 #FF6B6B; }
+.btt-pick { position: relative; flex: 0 0 34px; height: 42px; border-left: 1px solid var(--line-2); }
+.btt-pick::after {
+  content: ""; position: absolute; left: 50%; top: 50%; margin: -2px 0 0 -5px; pointer-events: none;
+  border: 5px solid transparent; border-top-color: var(--muted); border-bottom: none;
+}
+bt-time .btt-pick select {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: none; background: transparent;
+  color: transparent; opacity: 1; appearance: none; -webkit-appearance: none; cursor: pointer; color-scheme: dark;
+}
+bt-time .btt-pick select option { background: #1C1A24; color: var(--ink); }
+.btt-pick:hover { background: color-mix(in srgb, var(--glow) 14%, transparent); }
 .btt-date:focus-within, .btt-clock:focus-within { border-color: var(--glow); }
-bt-time .btt-clock select:focus { outline: none; background: color-mix(in srgb, var(--glow) 18%, transparent); }
+bt-time .btt-clock input:focus, bt-time .btt-pick select:focus { outline: none; }
 bt-time .btt-clear {
   flex: 0 0 44px; min-height: 44px; border: 1px solid var(--line); border-radius: 11px; padding: 0;
   background: none; color: var(--muted); font-size: 18px; cursor: pointer;
@@ -1267,7 +1275,8 @@ bt-time .btt-clear[hidden] { display: none; }
 /* own line, so the event type / value next to it keeps its width */
 .manual-row { flex-wrap: wrap; }
 .manual-row bt-time { flex: 1 1 100%; }
-.fs-time-row bt-time .btt-clock select { font: 800 26px var(--disp); min-width: 52px; }
+.fs-time-row .btt-date:only-child { font-size: 19px; }
+.fs-time-row bt-time .btt-clock input { font: 800 26px var(--disp); }
 
 /* Running feed (SDD-012): the tile keeps its size and turns yellow. Top line =
    icon, side and clock (tap: finish sheet); Pause / Continue sits on the tile. */
