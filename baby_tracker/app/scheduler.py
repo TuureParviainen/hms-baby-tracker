@@ -22,7 +22,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
-from . import display, i18n, supplies, timefmt
+from . import cry, display, i18n, supplies, timefmt
 from .timefmt import clock
 
 log = logging.getLogger("baby.scheduler")
@@ -84,6 +84,13 @@ class Reminders:
                 id="display_refresh", replace_existing=True,
             )
         if self.db is not None:
+            if (getattr(self.cfg, "cry_log_entity", "") or "").strip():
+                # Copy cry episodes before HA forgets them (SDD-013); first run at start.
+                self.sched.add_job(
+                    cry.sync, "interval", minutes=cry.SYNC_MINUTES, args=[self.db, self.cfg],
+                    next_run_time=dt.datetime.now(dt.timezone.utc),
+                    id="cry_sync", replace_existing=True,
+                )
             # Daily supplies sweep: low-stock + refill-due reminders (SDD-002).
             self.sched.add_job(
                 self.sweep_supplies, "cron",

@@ -7,6 +7,9 @@
  * grey hatched = untagged), pumps are diamonds, bottles are dots. Week and
  * month add per-day bars for feeding minutes and sleep hours with the average.
  * Tap any mark: its details show in the readout line (phones have no hover).
+ * Crying (SDD-013) is a strip on the top edge of the row, or the whole row when it
+ * is the only kind shown; hatched = the detector could not hear. Below the rows,
+ * bars on the same time axis give the average crying per hour of the day.
  * Hand-built SVG like the Growth sparkline: no chart library, no CDN.
  */
 (function () {
@@ -17,20 +20,26 @@
     L: "#5B9BF0", R: "#F0A04B", sleep: "#6E62A8", sleepOpen: "#6E62A8", open: "#F2EFF7",
     diaper: "#C8B89A",
     untagged: "#8A8597", bottle: "#5BD6A0", pump: "#D98CE0", now: "#FFB877",
-    grid: "#2E2B38", text: "#9A95A8", feedBar: "#BDB6CC",
+    cry: "#FF5C6C", cryOff: "#5E596C", grid: "#2E2B38", text: "#9A95A8", feedBar: "#BDB6CC",
   };
   var STEP = { day: 1, week: 7, month: 30 };
 
   // Which kinds the charts draw (filter chips). Stored per browser.
   var KINDS = ["breast", "bottle", "pump", "sleep", "diaper"];
-  var KIND_ICON = { breast: "🤱", bottle: "🍼", pump: "🥛", sleep: "😴", diaper: "🧷" };
+  var CRY = "cry";        // its chip shows only when there is cry data
+  var KIND_ICON = { breast: "🤱", bottle: "🍼", pump: "🥛", sleep: "😴", diaper: "🧷", cry: "😢" };
   var KIND_KEY = { breast: "btn.breast", bottle: "btn.bottle", pump: "journal.pump",
-                   sleep: "stats.sleep", diaper: "journal.diaper" };
+                   sleep: "stats.sleep", diaper: "journal.diaper", cry: "stats.cry" };
   var shown = (function () {
     var s = recall("bt_st_show"), o = {};
     KINDS.forEach(function (k) { o[k] = !s || s.split(",").indexOf(k) >= 0; });
+    // Own key: a list stored before crying existed must not hide it.
+    o.cry = recall("bt_st_cry") !== "0";
     return o;
   })();
+  function cryOn() { return !!(data && data.has_cry && shown.cry); }
+  function onlyCry() { return cryOn() && !KINDS.some(function (k) { return shown[k]; }); }
+  function cryLen(m) { return m > 0 && m < 1 ? "<1 " + t("unit.min") : fmtMin(m); }
   function kindOf(it) {
     if (it.type === "sleep" || it.type === "pump" || it.type === "diaper") return it.type;
     return it.sub === "breast" ? "breast" : "bottle";   // bottle + solid share a chip
@@ -166,6 +175,7 @@
     renderKpis();
     renderFilters();
     if (view === "day") renderClock(); else renderPattern();
+    renderCryHours();
     renderLegend();
     $("st-bars-wrap").hidden = view === "day";
     if (view !== "day") renderBars();
@@ -208,6 +218,8 @@
     } else {
       tile(box, t("stats.pumps"), num(k.pumps), k.pump_ml ? Math.round(k.pump_ml) + " ml" : "");
     }
+    if (data.has_cry) tile(box, t("stats.cry"), cryLen(k.cry_min),
+      k.cries === null || k.cries === undefined ? "" : t("stats.cries", { n: num(k.cries) }, k.cries));
     if (untag) tile(box, t("stats.untagged"), String(untag), t("stats.untaggedHint"), "warn");
   }
 
@@ -234,6 +246,7 @@
     el("title", {}, svg).textContent = t("stats.patternTitle");
     hatch(svg, "st-h-untag", C.untagged);
     hatch(svg, "st-h-nodata", "#2A2733");
+    hatch(svg, "st-h-cryoff", C.cryOff);
     // Hour axis
     var stepH = few ? 3 : 6;
     for (var h = 0; h <= 24; h += stepH) {
@@ -306,6 +319,13 @@
           addMark(el("rect", { x: x - 1, y: y + rowH - dh, width: 2, height: dh, fill: C.diaper }, svg), it);
         }
       });
+      if (cryOn()) {
+        var ch = onlyCry() ? rowH : Math.max(3, Math.round(rowH * 0.23));
+        crySpans(d).forEach(function (s) {
+          addMark(el("rect", { x: X(s.a), y: y, width: Math.max(s.off ? 1 : 2, X(s.b) - X(s.a)), height: ch,
+                               fill: s.off ? "url(#st-h-cryoff)" : C.cry, rx: s.off ? 0 : 1 }, svg), s.it);
+        });
+      }
       if (d.partial && data.now_ms >= d.start_ms && data.now_ms < d.end_ms) {
         var nx = X(data.now_ms);
         el("line", { x1: nx, x2: nx, y1: y - 2, y2: y + rowH + 2, stroke: C.now, "stroke-width": 1.5 }, svg);
@@ -326,11 +346,52 @@
     box.appendChild(svg);
     $("st-summary").textContent = summaryText();
   }
+  // Detector-off stretches and crying spells of one day, clipped to it.
+  function crySpans(d) {
+    var out = [];
+    [data.cry_gaps, data.cry].forEach(function (list, i) {
+      list.forEach(function (it) {
+        var a = Math.max(it.start_ms, d.start_ms), b = Math.min(it.end_ms, d.end_ms);
+        if (b > a) out.push({ a: a, b: b, off: !i, it: i ? it : { type: "cry_off", start_ms: a, end_ms: b } });
+      });
+    });
+    return out;
+  }
+
+  // Average crying per hour of the day, on the same time axis as the rows above.
+  function renderCryHours() {
+    var box = $("st-cryhours");
+    box.textContent = "";
+    if (view === "day" || !cryOn()) return;
+    var W = 360, H = 78, X0 = 50, X1 = W - 4, top = 20, bot = H - 14;
+    var v = data.cry_hours, max = Math.max.apply(null, v.concat([0.5])), bw = (X1 - X0) / 24;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, class: "st-svg", role: "img" });
+    el("title", {}, svg).textContent = t("stats.cryByHour");
+    el("text", { x: X0, y: 11, fill: C.text, "font-size": 11 }, svg).textContent = t("stats.cryByHour");
+    el("text", { x: X0 - 4, y: top + 7, fill: C.text, "font-size": 9, "text-anchor": "end" }, svg)
+      .textContent = num(max) + " " + t("unit.min");
+    el("line", { x1: X0, x2: X1, y1: top, y2: top, stroke: C.grid, "stroke-width": 1 }, svg);
+    el("line", { x1: X0, x2: X1, y1: bot, y2: bot, stroke: C.grid, "stroke-width": 1 }, svg);
+    v.forEach(function (m, i) {
+      var h = (startHour + i) % 24, hgt = m ? Math.max(1.5, (bot - top) * m / max) : 0;
+      if (hgt) el("rect", { x: X0 + i * bw + 1, y: bot - hgt, width: bw - 2, height: hgt, rx: 2, fill: C.cry }, svg);
+      if (i % 3 === 0) el("text", { x: X0 + i * bw + 2, y: H - 2, fill: C.text, "font-size": 10 }, svg)
+        .textContent = hourLabel(h);
+      var hit = el("rect", { x: X0 + i * bw, y: top, width: bw, height: bot - top, fill: "transparent" }, svg);
+      hit.style.cursor = "pointer";
+      hit.addEventListener("click", function () {
+        $("st-readout").textContent = "😢 " + hourLabel(h) + "–" + hourLabel((h + 1) % 24) + " · " +
+          (m === null ? t("stats.cryOff") : t("stats.avg") + " " + num(m) + " " + t("unit.min"));
+      });
+    });
+    box.appendChild(svg);
+  }
+
   // --- filter chips -------------------------------------------------------------
   function renderFilters() {
     var box = $("st-filters");
     box.textContent = "";
-    KINDS.forEach(function (k) {
+    KINDS.concat(data.has_cry ? [CRY] : []).forEach(function (k) {
       var b = document.createElement("button");
       b.type = "button";
       b.className = "st-filter" + (shown[k] ? " on" : "");
@@ -338,7 +399,8 @@
       b.textContent = KIND_ICON[k] + " " + t(KIND_KEY[k]);
       b.addEventListener("click", function () {
         shown[k] = !shown[k];
-        store("bt_st_show", KINDS.filter(function (x) { return shown[x]; }).join(","));
+        if (k === CRY) store("bt_st_cry", shown.cry ? "1" : "0");
+        else store("bt_st_show", KINDS.filter(function (x) { return shown[x]; }).join(","));
         render();
       });
       box.appendChild(b);
@@ -418,6 +480,14 @@
         addMark(el("circle", { cx: bp[0], cy: bp[1], r: 5, fill: C.bottle }, svg), it);
       }
     });
+    if (cryOn()) {
+      hatch(svg, "st-h-cryoff", C.cryOff);
+      crySpans(d).forEach(function (s) {
+        var q = seg(s.a, s.b);
+        addMark(el("path", { d: arc(q[0], Math.max(q[1], q[0] + 0.02), 144, 152),
+                             fill: s.off ? "url(#st-h-cryoff)" : C.cry }, svg), s.it);
+      });
+    }
     if (d.partial && data.now_ms >= d.start_ms && data.now_ms < d.end_ms) {
       var fs = seg(data.now_ms, d.end_ms);
       el("path", { d: arc(fs[0], fs[1], 62, 152), fill: "#0F0E14", opacity: 0.6 }, svg);
@@ -455,6 +525,12 @@
     marks.push(it);
   }
   function showMark(it) {
+    if (it.type === "cry" || it.type === "cry_off") {
+      var span = fmtClock(it.start_ms) + "–" + fmtClock(it.end_ms);
+      $("st-readout").textContent = it.type === "cry_off" ? t("stats.cryOff") + " " + span
+        : "😢 " + span + " · " + t("stats.cries", { n: it.n }, it.n) + " · " + cryLen(it.cry_min);
+      return;
+    }
     var s = fmtClock(it.start_ms), txt;
     var range = it.end_ms ? s + "–" + (it.open && !it.paused ? t("stats.now") : fmtClock(it.end_ms)) : s;
     var len = it.end_ms ? fmtMin(it.active_min !== undefined ? it.active_min : (it.end_ms - it.start_ms) / 60000) : "";
@@ -483,13 +559,15 @@
     box.textContent = "";
     [["sleep", t("stats.sleep"), "sleep"], ["L", t("feed.sideL"), "breast"], ["R", t("feed.sideR"), "breast"],
      ["untagged", t("stats.untagged"), "breast"], ["bottle", t("btn.bottle"), "bottle"],
-     ["pump", t("journal.pump"), "pump"], ["diaper", t("journal.diaper"), "diaper"]]
+     ["pump", t("journal.pump"), "pump"], ["diaper", t("journal.diaper"), "diaper"],
+     ["cry", t("stats.cry"), "cry"], ["cryOff", t("stats.cryOff"), "cry"]]
       .forEach(function (x) {
-        if (!shown[x[2]]) return;
+        if (!shown[x[2]] || (x[2] === "cry" && !data.has_cry)) return;
+        if (x[0] === "cryOff" && !data.cry_gaps.length) return;
         var s = document.createElement("span"); s.className = "st-key";
         var sw = document.createElement("i"); sw.className = "st-sw st-sw-" + x[0];
-        sw.style.background = x[0] === "untagged"
-          ? "repeating-linear-gradient(45deg," + C.untagged + " 0 2px,transparent 2px 4px)" : C[x[0]];
+        sw.style.background = x[0] === "untagged" || x[0] === "cryOff"
+          ? "repeating-linear-gradient(45deg," + C[x[0]] + " 0 2px,transparent 2px 4px)" : C[x[0]];
         s.appendChild(sw); s.appendChild(document.createTextNode(x[1]));
         box.appendChild(s);
       });
@@ -502,10 +580,11 @@
     var days = data.days.filter(function (d) { return !d.future; });
     [["feed_min", t("stats.fedPerDay"), C.feedBar, function (v) { return fmtMin(v); }],
      ["sleep_min", t("stats.sleepPerDay"), C.sleepOpen, function (v) { return fmtMin(v); }]]
+      .concat(cryOn() ? [["cry_min", t("stats.cryPerDay"), C.cry, cryLen]] : [])
       .forEach(function (spec) {
         var key = spec[0];
         var W = 360, H = 86, X0 = 4, X1 = W - 4, top = 14, bot = H - 14;
-        var vals = days.map(function (d) { return d.has_data ? d.kpi[key] : null; });
+        var vals = days.map(function (d) { return d.has_data || key === "cry_min" ? d.kpi[key] : null; });
         var max = Math.max.apply(null, vals.map(function (v) { return v || 0; }).concat([1]));
         var svg = el("svg", { viewBox: "0 0 " + W + " " + H, class: "st-svg st-bars", role: "img" });
         el("title", {}, svg).textContent = spec[1];

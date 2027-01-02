@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analytics, assessment, display, feedparse, i18n, ingest, llm, summary, supplies
+from . import analytics, assessment, cry, display, feedparse, i18n, ingest, llm, summary, supplies
 from .config import Config
 from .db import Database, EXPORT_TABLES, default_checklist
 from .mqtt import MqttBridge
@@ -596,13 +596,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             out = analytics.build(rows, cfg.timezone, "custom", last, start_hour,
                                   n_days=(last - first).days + 1)
             out["today"] = today_bucket(start_hour)
-            return out
+            return cry.attach(out, await db.cries())
         if day is None:
             day = dt.date.fromisoformat(today_bucket(start_hour))
         rows = await db.events_of_types(analytics.TYPES)
         out = analytics.build(rows, cfg.timezone, view, day, start_hour)
         out["today"] = today_bucket(start_hour)
-        return out
+        return cry.attach(out, await db.cries())
+
+    @app.post("/api/cry/import")
+    async def post_cry_import(payload: dict = Body(default={})):
+        """Load older cry episodes ({"items": [{at, sec, kind?}]}); safe to repeat (SDD-013)."""
+        rows = cry.clean(payload.get("items"))
+        return {"ok": True, "valid": len(rows), "added": await db.add_cries(rows)}
 
     @app.post("/api/backfill/notes")
     async def post_backfill_notes(apply: bool = False, payload: dict = Body(default={})):

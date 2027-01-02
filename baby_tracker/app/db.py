@@ -76,6 +76,7 @@ EXPORT_TABLES = {
     "baby_checklist": ("label", "position", "done", "done_at", "updated_at"),
     "baby_summaries": ("text", "provider", "source", "generated_at", "day"),
     "baby_reminders": REMINDER_FIELDS,
+    "baby_cry": ("start_at", "sec", "kind"),
 }
 
 # Schema 2: events carry side/duration_min, and reminders carry their old `id`
@@ -83,7 +84,7 @@ EXPORT_TABLES = {
 EXPORT_SCHEMA = 2
 # Restore order: reminders first, so their old->new id map exists before events.
 IMPORT_ORDER = ("baby_reminders", "baby_supplies", "baby_checklist",
-                "baby_summaries", "baby_events")
+                "baby_summaries", "baby_cry", "baby_events")
 
 
 def _remap_reminder(r: dict, id_map: dict, strict: bool):
@@ -257,6 +258,13 @@ CREATE TABLE IF NOT EXISTS baby_reminders (
     fire_count    INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS baby_cry (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    start_at TEXT NOT NULL UNIQUE,
+    sec      INTEGER NOT NULL,
+    kind     TEXT NOT NULL DEFAULT 'cry'
 );
 """
 
@@ -746,6 +754,28 @@ class SqliteDatabase:
             return cur.rowcount > 0
 
     # -- Backup / restore (issue #5) -----------------------------------------
+    async def add_cries(self, rows: list[dict]) -> int:
+        """Insert cry/gap rows; a start already stored is left alone. Returns rows added."""
+        import aiosqlite
+
+        async with aiosqlite.connect(self.path) as db:
+            before = db.total_changes
+            await db.executemany(
+                "INSERT INTO baby_cry (start_at, sec, kind) VALUES (?, ?, ?) "
+                "ON CONFLICT (start_at) DO NOTHING",
+                [(r["start_at"], r["sec"], r["kind"]) for r in rows])
+            added = db.total_changes - before
+            await db.commit()
+        return added
+
+    async def cries(self) -> list[dict]:
+        import aiosqlite
+
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute("SELECT start_at, sec, kind FROM baby_cry ORDER BY start_at")
+            return [dict(r) for r in await cur.fetchall()]
+
     async def export_all(self) -> dict:
         import aiosqlite
 
@@ -768,7 +798,7 @@ class SqliteDatabase:
             for table in IMPORT_ORDER:
                 cols = EXPORT_TABLES[table]
                 rows = tables.get(table) or []
-                if replace:
+                if replace and (table != "baby_cry" or table in tables):
                     await db.execute(f"DELETE FROM {table}")
                 collist = ", ".join(cols)
                 placeholders = ", ".join("?" * len(cols))
@@ -920,6 +950,13 @@ CREATE TABLE IF NOT EXISTS baby_reminders (
     fire_count    integer NOT NULL DEFAULT 0,
     created_at    text NOT NULL,
     updated_at    text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS baby_cry (
+    id       BIGSERIAL PRIMARY KEY,
+    start_at TEXT NOT NULL UNIQUE,
+    sec      INTEGER NOT NULL,
+    kind     TEXT NOT NULL DEFAULT 'cry'
 );
 """
 
@@ -1347,6 +1384,23 @@ class PostgresDatabase:
             await con.execute("DELETE FROM baby_events")
 
     # -- Backup / restore (issue #5) -----------------------------------------
+    async def add_cries(self, rows: list[dict]) -> int:
+        pool = await self._get_pool()
+        added = 0
+        async with pool.acquire() as con:
+            for r in rows:
+                added += await con.fetchval(
+                    "INSERT INTO baby_cry (start_at, sec, kind) VALUES ($1, $2, $3) "
+                    "ON CONFLICT (start_at) DO NOTHING RETURNING 1",
+                    r["start_at"], r["sec"], r["kind"]) or 0
+        return added
+
+    async def cries(self) -> list[dict]:
+        pool = await self._get_pool()
+        async with pool.acquire() as con:
+            rows = await con.fetch("SELECT start_at, sec, kind FROM baby_cry ORDER BY start_at")
+        return [dict(r) for r in rows]
+
     async def export_all(self) -> dict:
         pool = await self._get_pool()
         tables = {}
@@ -1367,7 +1421,7 @@ class PostgresDatabase:
                 for table in IMPORT_ORDER:
                     cols = EXPORT_TABLES[table]
                     rows = tables.get(table) or []
-                    if replace:
+                    if replace and (table != "baby_cry" or table in tables):
                         await con.execute(f"DELETE FROM {table}")
                     collist = ", ".join(cols)
                     placeholders = ", ".join(f"${i + 1}" for i in range(len(cols)))
