@@ -1183,6 +1183,7 @@ body.fs-open { overflow: hidden; }
 }
 .st-filter.on { color: var(--ink); background: var(--surface-2); border-color: color-mix(in srgb, var(--glow) 35%, transparent); }
 .st-chart { width: 100%; }
+#st-cryhours { margin-top: 10px; }
 .st-svg { width: 100%; height: auto; display: block; font-family: var(--mono); }
 .st-clock { max-width: 380px; margin: 0 auto; }
 #st-bars-wrap[hidden] { display: none; }
